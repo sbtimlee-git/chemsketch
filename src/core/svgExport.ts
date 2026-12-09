@@ -35,8 +35,8 @@ export function getAtomRenderLabel(
   const impH = computeImplicitHydrogens(atom, graph.bonds);
   const chargeText = formatCharge(atom.charge);
 
-  // Standard skeletal rule: hide Carbon unless isolated or formally charged
-  if (atom.element === 'C' && degree > 0 && atom.charge === 0) {
+  // Standard skeletal rule: hide Carbon unless isolated, formally charged, or explicitly toggled via showLabel
+  if (atom.element === 'C' && degree > 0 && atom.charge === 0 && !atom.showLabel) {
     return { text: '', chargeText: '', color: '#0f172a', visible: false };
   }
 

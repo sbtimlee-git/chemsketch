@@ -10,6 +10,8 @@ import {
   findBondRingCentroids,
   findNearestAtom,
   findNearestBond,
+  getLinearExtensionAngle,
+  normalizeAngle,
   RingPreview,
   SNAP_MERGE_RADIUS,
   snapAngle,
@@ -22,6 +24,7 @@ import {
   applyRingPreview,
   cycleOrSetBond,
   deleteAtomsAndBonds,
+  eraseAtomSmart,
   expandSingleSuperatom,
   getSelectionCentroid,
   rotateAtoms,
@@ -268,14 +271,18 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       }
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedAtomIds.size > 0 || selectedBondIds.size > 0) {
+        if (selectedAtomIds.size === 1 && selectedBondIds.size === 0) {
+          e.preventDefault();
+          const [onlyId] = [...selectedAtomIds];
+          onCommitGraph(eraseAtomSmart(graph, onlyId));
+          onSelectionChange(new Set(), new Set());
+        } else if (selectedAtomIds.size > 0 || selectedBondIds.size > 0) {
           e.preventDefault();
           onCommitGraph(deleteAtomsAndBonds(graph, selectedAtomIds, selectedBondIds));
           onSelectionChange(new Set(), new Set());
         } else if (hoveredAtomId) {
           e.preventDefault();
-          onCommitGraph(deleteAtomsAndBonds(graph, new Set([hoveredAtomId]), new Set()));
-          setHoveredAtomId(null);
+          onCommitGraph(eraseAtomSmart(graph, hoveredAtomId));
         } else if (hoveredBondId) {
           e.preventDefault();
           onCommitGraph(deleteAtomsAndBonds(graph, new Set(), new Set([hoveredBondId])));
@@ -428,10 +435,10 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    // 5. Eraser tool
+    // 5. Eraser tool (preserves carbon chain when erasing labeled elements/functional groups)
     if (activeTool === 'erase') {
       if (hitAtom) {
-        onCommitGraph(deleteAtomsAndBonds(displayGraph, new Set([hitAtom.id]), new Set()));
+        onCommitGraph(eraseAtomSmart(displayGraph, hitAtom.id));
       } else if (hitBond) {
         onCommitGraph(deleteAtomsAndBonds(displayGraph, new Set(), new Set([hitBond.id])));
       }
@@ -569,11 +576,26 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             snapTargetAtomId: snapAtom.id,
           });
         } else {
+          const { order } = getBondParams(activeTool);
           const rawAngle = Math.atan2(
             worldPt.y - bondDrag.originPoint.y,
             worldPt.x - bondDrag.originPoint.x
           );
-          const angle = e.shiftKey ? rawAngle : snapAngle(rawAngle, 15);
+          let angle = e.shiftKey ? rawAngle : snapAngle(rawAngle, 15);
+
+          // Magnetically snap triple bond (or single bond extending a triple bond) to exact 180° straight line
+          if (!e.shiftKey && bondDrag.originAtomId) {
+            const linAngle = getLinearExtensionAngle(bondDrag.originAtomId, displayGraph, order);
+            if (linAngle !== null) {
+              const normRaw = normalizeAngle(rawAngle);
+              let diff = Math.abs(normRaw - linAngle);
+              if (diff > Math.PI) diff = Math.PI * 2 - diff;
+              if (diff <= (18 * Math.PI) / 180) {
+                angle = linAngle;
+              }
+            }
+          }
+
           const len = e.altKey ? dragDist : BOND_LENGTH;
           setBondDrag({
             ...bondDrag,
@@ -654,8 +676,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             : 'dash';
         onCommitGraph(cycleOrSetBond(displayGraph, bondDrag.clickedBondId, mode));
       } else if (bondDrag.originAtomId) {
-        // Smart ChemDraw sprout on click!
-        const ang = computeOptimalSproutAngle(bondDrag.originAtomId, displayGraph);
+        // Smart ChemDraw sprout on click (180° linear for triple bonds!)
+        const ang = computeOptimalSproutAngle(bondDrag.originAtomId, displayGraph, order);
         const target = {
           x: bondDrag.originPoint.x + Math.cos(ang) * BOND_LENGTH,
           y: bondDrag.originPoint.y + Math.sin(ang) * BOND_LENGTH,

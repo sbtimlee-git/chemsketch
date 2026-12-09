@@ -73,9 +73,44 @@ export function findNearestBond(
 }
 
 /**
- * ChemDraw-style optimal sprout angle when clicking an existing atom with a bond tool.
+ * Return exact 180° straight-line continuation angle when extending a single bond with a triple bond
+ * or extending a triple bond with a single bond (sp linear geometry).
  */
-export function computeOptimalSproutAngle(atomId: string, graph: MoleculeGraph): number {
+export function getLinearExtensionAngle(
+  atomId: string,
+  graph: MoleculeGraph,
+  newBondOrder: BondOrder = 1
+): number | null {
+  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
+  const origin = atomMap.get(atomId);
+  if (!origin) return null;
+
+  const connected = graph.bonds.filter((b) => b.from === atomId || b.to === atomId);
+  if (connected.length !== 1) return null;
+
+  const existing = connected[0];
+  if (newBondOrder !== 3 && existing.order !== 3) return null;
+
+  const other = atomMap.get(existing.from === atomId ? existing.to : existing.from);
+  if (!other) return null;
+  const incomingAngle = Math.atan2(other.y - origin.y, other.x - origin.x);
+  return normalizeAngle(incomingAngle + Math.PI);
+}
+
+/**
+ * ChemDraw-style optimal sprout angle when clicking an existing atom with a bond tool.
+ * Automatically uses 180° linear geometry for sp triple bonds.
+ */
+export function computeOptimalSproutAngle(
+  atomId: string,
+  graph: MoleculeGraph,
+  newBondOrder: BondOrder = 1
+): number {
+  const linearAngle = getLinearExtensionAngle(atomId, graph, newBondOrder);
+  if (linearAngle !== null) {
+    return linearAngle;
+  }
+
   const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
   const origin = atomMap.get(atomId);
   if (!origin) return -Math.PI / 6;

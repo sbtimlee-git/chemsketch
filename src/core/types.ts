@@ -10,6 +10,8 @@ export interface Atom {
   charge: number;
   /** Optional functional group abbreviation key (e.g. 'COOH', 'NO2', 'Ph', 'Boc') */
   superatom?: string;
+  /** Force showing explicit label on skeletal Carbon atoms (e.g. CH3, CH2, CH, C) */
+  showLabel?: boolean;
 }
 
 export interface Bond {

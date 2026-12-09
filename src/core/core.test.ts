@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { clean2DLayout, computeFullProperties, graphToSmiles, smilesToGraph } from './chemEngine';
 import { computeBasicChemistry, expandSuperatoms } from './chemistry';
-import { computeRingPlacement } from './geometry';
-import { addOrUpdateBond, applyRingPreview, rotateAtoms, setAtomSuperatom } from './graphOps';
+import { computeOptimalSproutAngle, computeRingPlacement } from './geometry';
+import {
+  addOrUpdateBond,
+  applyRingPreview,
+  cycleOrSetBond,
+  eraseAtomSmart,
+  rotateAtoms,
+  setAtomElement,
+  setAtomSuperatom,
+} from './graphOps';
 import { fromMolfile, toMolfile, toSdf } from './molfile';
 import { getAtomRenderLabel } from './svgExport';
 import { MoleculeGraph } from './types';
@@ -181,5 +189,106 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(r2.y).toBeCloseTo(50, 5);
     expect(r3.x).toBe(200);
     expect(r3.y).toBe(50);
+  });
+
+  it('extends triple bonds linearly at 180° from single bonds and straightens terminal alkynes', () => {
+    // Horizontal single bond c0(0,0) - c1(46,0)
+    const single: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 0, y: 0, charge: 0 },
+        { id: 'c1', element: 'C', x: 46, y: 0, charge: 0 },
+      ],
+      bonds: [{ id: 'b1', from: 'c0', to: 'c1', order: 1, stereo: 'none' }],
+    };
+
+    // Sprout a triple bond from c1 -> should go straight right (angle 0 rad = 180° from incoming left)
+    const tripleAngle = computeOptimalSproutAngle('c1', single, 3);
+    expect(Math.cos(tripleAngle)).toBeCloseTo(1, 5);
+    expect(Math.sin(tripleAngle)).toBeCloseTo(0, 5);
+
+    const alkyne = addOrUpdateBond(
+      single,
+      { atomId: 'c1', point: { x: 46, y: 0 } },
+      { point: { x: 46 + Math.cos(tripleAngle) * 46, y: Math.sin(tripleAngle) * 46 } },
+      3
+    );
+    const tipId = alkyne.atoms[2].id;
+    // Sprouting a single bond from the tip of the triple bond also continues straight at 180°
+    const contAngle = computeOptimalSproutAngle(tipId, alkyne, 1);
+    expect(Math.cos(contAngle)).toBeCloseTo(1, 5);
+    expect(Math.sin(contAngle)).toBeCloseTo(0, 5);
+
+    // Converting a bent terminal bond (120°) to triple bond straightens it to 180°
+    const bent: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 0, y: 0, charge: 0 },
+        { id: 'c1', element: 'C', x: 46, y: 0, charge: 0 },
+        { id: 'c2', element: 'C', x: 69, y: -39.837, charge: 0 },
+      ],
+      bonds: [
+        { id: 'b1', from: 'c0', to: 'c1', order: 1, stereo: 'none' },
+        { id: 'b2', from: 'c1', to: 'c2', order: 1, stereo: 'none' },
+      ],
+    };
+    const straightened = cycleOrSetBond(bent, 'b2', 'triple');
+    const c2 = straightened.atoms.find((a) => a.id === 'c2')!;
+    expect(c2.x).toBeCloseTo(92, 1);
+    expect(c2.y).toBeCloseTo(0, 1);
+  });
+
+  it('toggles explicit Carbon label display when C is input on an existing skeletal carbon', () => {
+    const ethane: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 0, y: 0, charge: 0 },
+        { id: 'c1', element: 'C', x: 46, y: 0, charge: 0 },
+      ],
+      bonds: [{ id: 'b1', from: 'c0', to: 'c1', order: 1, stereo: 'none' }],
+    };
+
+    // Initially hidden skeletal carbon
+    expect(getAtomRenderLabel(ethane.atoms[1], ethane, true).visible).toBe(false);
+
+    // Input 'C' once on existing skeletal carbon -> explicitly shows CH3
+    const shown = setAtomElement(ethane, 'c1', 'C');
+    const lblShown = getAtomRenderLabel(shown.atoms[1], shown, true);
+    expect(lblShown.visible).toBe(true);
+    expect(lblShown.text).toBe('CH₃');
+
+    // Input 'C' again -> hides back to skeletal carbon
+    const hiddenAgain = setAtomElement(shown, 'c1', 'C');
+    expect(getAtomRenderLabel(hiddenAgain.atoms[1], hiddenAgain, true).visible).toBe(false);
+  });
+
+  it('preserves the carbon chain when erasing a labeled heteroatom or functional group', () => {
+    const chain: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 0, y: 0, charge: 0 },
+        { id: 'c1', element: 'C', x: 46, y: 0, charge: 0 },
+        { id: 'c2', element: 'C', x: 92, y: 0, charge: 0 },
+      ],
+      bonds: [
+        { id: 'b1', from: 'c0', to: 'c1', order: 1, stereo: 'none' },
+        { id: 'b2', from: 'c1', to: 'c2', order: 1, stereo: 'none' },
+      ],
+    };
+
+    // Mid-chain NH -> erase NH -> reverts to C-C-C chain (3 atoms, 2 bonds preserved!)
+    const withNh = setAtomSuperatom(chain, 'c1', 'NH2');
+    const erasedNh = eraseAtomSmart(withNh, 'c1');
+    expect(erasedNh.atoms).toHaveLength(3);
+    expect(erasedNh.bonds).toHaveLength(2);
+    expect(erasedNh.atoms.find((a) => a.id === 'c1')!.element).toBe('C');
+
+    // Terminal COOH -> erase COOH -> reverts to C-C-C chain (3 atoms, 2 bonds preserved!)
+    const withCooh = setAtomSuperatom(chain, 'c2', 'COOH');
+    const erasedCooh = eraseAtomSmart(withCooh, 'c2');
+    expect(erasedCooh.atoms).toHaveLength(3);
+    expect(erasedCooh.bonds).toHaveLength(2);
+    expect(erasedCooh.atoms.find((a) => a.id === 'c2')!.superatom).toBeUndefined();
+
+    // Erasing plain unlabeled carbon deletes the carbon and its bond
+    const deletedCarbon = eraseAtomSmart(erasedCooh, 'c2');
+    expect(deletedCarbon.atoms).toHaveLength(2);
+    expect(deletedCarbon.bonds).toHaveLength(1);
   });
 });

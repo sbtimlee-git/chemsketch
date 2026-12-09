@@ -86,22 +86,76 @@ export function addOrUpdateBond(
   return normalizeSuperatomsForValence({ ...graph, atoms, bonds });
 }
 
+/**
+ * If a bond just became a triple bond and one endpoint is terminal (degree 1)
+ * while the other endpoint has degree 2 (connected to one single neighbor bond),
+ * straighten the terminal atom to 180° linear sp geometry.
+ */
+function straightenTerminalTripleBond(graph: MoleculeGraph, bondId: string): MoleculeGraph {
+  const bond = graph.bonds.find((b) => b.id === bondId);
+  if (!bond || bond.order !== 3) return graph;
+
+  const degFrom = graph.bonds.filter((b) => b.from === bond.from || b.to === bond.from);
+  const degTo = graph.bonds.filter((b) => b.from === bond.to || b.to === bond.to);
+
+  let anchorId: string | null = null;
+  let terminalId: string | null = null;
+  let prevBond: Bond | null = null;
+
+  if (degFrom.length === 2 && degTo.length === 1) {
+    anchorId = bond.from;
+    terminalId = bond.to;
+    prevBond = degFrom.find((b) => b.id !== bond.id) ?? null;
+  } else if (degTo.length === 2 && degFrom.length === 1) {
+    anchorId = bond.to;
+    terminalId = bond.from;
+    prevBond = degTo.find((b) => b.id !== bond.id) ?? null;
+  }
+
+  if (!anchorId || !terminalId || !prevBond) return graph;
+  const prevAtomId = prevBond.from === anchorId ? prevBond.to : prevBond.from;
+  const prevAtom = graph.atoms.find((a) => a.id === prevAtomId);
+  const anchorAtom = graph.atoms.find((a) => a.id === anchorId);
+  const termAtom = graph.atoms.find((a) => a.id === terminalId);
+  if (!prevAtom || !anchorAtom || !termAtom) return graph;
+
+  const dx = anchorAtom.x - prevAtom.x;
+  const dy = anchorAtom.y - prevAtom.y;
+  const prevLen = Math.hypot(dx, dy);
+  const bondLen = Math.hypot(termAtom.x - anchorAtom.x, termAtom.y - anchorAtom.y);
+  if (prevLen < 1e-4 || bondLen < 1e-4) return graph;
+
+  const ux = dx / prevLen;
+  const uy = dy / prevLen;
+  const nx = anchorAtom.x + ux * bondLen;
+  const ny = anchorAtom.y + uy * bondLen;
+
+  return {
+    ...graph,
+    atoms: graph.atoms.map((a) => (a.id === terminalId ? { ...a, x: nx, y: ny } : a)),
+  };
+}
+
 export function cycleOrSetBond(
   graph: MoleculeGraph,
   bondId: string,
   toolMode: 'cycle' | 'double' | 'triple' | 'wedge' | 'dash'
 ): MoleculeGraph {
+  let becameTriple = false;
   const bonds = graph.bonds.map((b) => {
     if (b.id !== bondId) return b;
     if (toolMode === 'cycle') {
       const nextOrder: BondOrder = b.order === 1 ? 2 : b.order === 2 ? 3 : 1;
+      if (nextOrder === 3) becameTriple = true;
       return { ...b, order: nextOrder, stereo: 'none' as BondStereo };
     }
     if (toolMode === 'double') {
       return { ...b, order: (b.order === 2 ? 1 : 2) as BondOrder, stereo: 'none' as BondStereo };
     }
     if (toolMode === 'triple') {
-      return { ...b, order: (b.order === 3 ? 1 : 3) as BondOrder, stereo: 'none' as BondStereo };
+      const nextOrder: BondOrder = b.order === 3 ? 1 : 3;
+      if (nextOrder === 3) becameTriple = true;
+      return { ...b, order: nextOrder, stereo: 'none' as BondStereo };
     }
     if (toolMode === 'wedge' || toolMode === 'dash') {
       if (b.stereo === toolMode) {
@@ -112,7 +166,11 @@ export function cycleOrSetBond(
     }
     return b;
   });
-  return normalizeSuperatomsForValence({ ...graph, bonds });
+  let next = normalizeSuperatomsForValence({ ...graph, bonds });
+  if (becameTriple) {
+    next = straightenTerminalTripleBond(next, bondId);
+  }
+  return next;
 }
 
 export function applyRingPreview(graph: MoleculeGraph, preview: RingPreview): MoleculeGraph {
@@ -174,9 +232,18 @@ export function applyChainPoints(
 export function setAtomElement(graph: MoleculeGraph, atomId: string, element: string): MoleculeGraph {
   return {
     ...graph,
-    atoms: graph.atoms.map((a) =>
-      a.id === atomId ? { ...a, element, superatom: undefined } : a
-    ),
+    atoms: graph.atoms.map((a) => {
+      if (a.id !== atomId) return a;
+      if (element === 'C') {
+        // If already a plain Carbon, toggle explicit C display on/off;
+        // if converting from heteroatom/superatom, revert to skeletal C first.
+        if (a.element === 'C' && !a.superatom) {
+          return { ...a, showLabel: !a.showLabel };
+        }
+        return { ...a, element: 'C', superatom: undefined, showLabel: false };
+      }
+      return { ...a, element, superatom: undefined, showLabel: undefined };
+    }),
   };
 }
 
@@ -187,9 +254,9 @@ export function setAtomSuperatom(graph: MoleculeGraph, atomId: string, groupId: 
     atoms: graph.atoms.map((a) => {
       if (a.id !== atomId) return a;
       if (nativeEl) {
-        return { ...a, element: nativeEl, superatom: undefined, charge: 0 };
+        return { ...a, element: nativeEl, superatom: undefined, charge: 0, showLabel: undefined };
       }
-      return { ...a, element: 'C', superatom: groupId, charge: 0 };
+      return { ...a, element: 'C', superatom: groupId, charge: 0, showLabel: undefined };
     }),
   };
   return normalizeSuperatomsForValence(updated);
@@ -222,6 +289,41 @@ export function adjustAtomCharge(graph: MoleculeGraph, atomId: string, delta: 1 
       return { ...a, charge: nextCharge };
     }),
   };
+}
+
+/**
+ * Smart erase for a single atom:
+ * - If the atom is attached to the structure (degree >= 1) AND displays a heteroatom,
+ *   functional group, formal charge, or explicit Carbon label, strip the label/group
+ *   back to a skeletal Carbon so the underlying carbon chain remains intact.
+ * - Otherwise (plain skeletal Carbon or isolated atom), delete the atom and its bonds.
+ */
+export function eraseAtomSmart(graph: MoleculeGraph, atomId: string): MoleculeGraph {
+  const target = graph.atoms.find((a) => a.id === atomId);
+  if (!target) return graph;
+
+  const degree = graph.bonds.reduce(
+    (acc, b) => acc + (b.from === atomId || b.to === atomId ? 1 : 0),
+    0
+  );
+  const isLabeled =
+    Boolean(target.superatom) ||
+    target.element !== 'C' ||
+    target.charge !== 0 ||
+    Boolean(target.showLabel);
+
+  if (degree >= 1 && isLabeled) {
+    return {
+      ...graph,
+      atoms: graph.atoms.map((a) =>
+        a.id === atomId
+          ? { ...a, element: 'C', superatom: undefined, charge: 0, showLabel: false }
+          : a
+      ),
+    };
+  }
+
+  return deleteAtomsAndBonds(graph, new Set([atomId]), new Set());
 }
 
 export function deleteAtomsAndBonds(
