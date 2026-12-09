@@ -28,6 +28,7 @@ import { detectEmbedConfig, setupEmbedBridge } from '../bridge/embedBridge';
 import {
   clean2DLayout,
   computeFullProperties,
+  computeMultiMoleculeProperties,
   EXAMPLE_MOLECULES,
   importMolOrSdf,
   smilesToGraph,
@@ -38,6 +39,7 @@ import { cloneSelection, flipAtoms, rotateAtoms } from '../core/graphOps';
 import { toMolfile, toSdf } from '../core/molfile';
 import { Atom, Bond, CoreRingTemplateId, ExportPayload, MoleculeGraph, RingTemplateId, ToolType } from '../core/types';
 import { ExportModal, ImportModal } from './ImportExportModals';
+import { LeftPaletteFlyouts } from './LeftPaletteFlyouts';
 import { PropertiesPanel } from './PropertiesPanel';
 import { SketchCanvas, ViewportState } from './SketchCanvas';
 import {
@@ -289,7 +291,33 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     return () => bridge.cleanup();
   }, [loadMolfile, loadSmiles]);
 
-  const properties = useMemo(() => computeFullProperties(graph), [graph]);
+  const moleculeComponents = useMemo(() => computeMultiMoleculeProperties(graph), [graph]);
+
+  const properties = useMemo(() => {
+    if (moleculeComponents.length === 1) {
+      return moleculeComponents[0].properties;
+    }
+    const base = computeFullProperties(graph);
+    if (moleculeComponents.length === 0) {
+      return base;
+    }
+    const atomStereo: Record<string, 'R' | 'S'> = {};
+    const bondStereo: Record<string, 'E' | 'Z'> = {};
+    for (const comp of moleculeComponents) {
+      Object.assign(atomStereo, comp.properties.stereo.atomStereo);
+      Object.assign(bondStereo, comp.properties.stereo.bondStereo);
+    }
+    const joinedSmiles = moleculeComponents
+      .map((c) => c.properties.smiles)
+      .filter(Boolean)
+      .join('.');
+    return {
+      ...base,
+      smiles: joinedSmiles || base.smiles,
+      valenceWarnings: moleculeComponents.flatMap((c) => c.properties.valenceWarnings),
+      stereo: { atomStereo, bondStereo },
+    };
+  }, [graph, moleculeComponents]);
 
   const exportPayload: ExportPayload = useMemo(() => {
     const molfile = toMolfile(graph);
@@ -825,6 +853,27 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             </div>
           </div>
 
+          <LeftPaletteFlyouts
+            activeTool={activeTool}
+            selectedElement={selectedElement}
+            selectedGroup={selectedGroup}
+            selectedRing={selectedRing}
+            hasSuperatoms={hasSuperatoms}
+            onSelectElement={(el) => {
+              setSelectedElement(el);
+              setActiveTool('atom');
+            }}
+            onSelectGroup={(grpId) => {
+              setSelectedGroup(grpId);
+              setActiveTool('group');
+            }}
+            onSelectScaffold={(ringId) => {
+              setSelectedRing(ringId);
+              setActiveTool('ring');
+            }}
+            onExpandAllGroups={handleExpandAllGroups}
+          />
+
           <div className="tool-section">
             <div className="tool-section-label">고리</div>
             <div className="tool-grid-2">
@@ -907,27 +956,14 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           {toast && <div className="toast-pill">{toast}</div>}
         </main>
 
-        {/* Right Inspector & Palettes */}
+        {/* Right Inspector: Per-Molecule Properties */}
         <PropertiesPanel
-          properties={properties}
-          activeTool={activeTool}
-          selectedElement={selectedElement}
-          selectedGroup={selectedGroup}
-          selectedRing={selectedRing}
-          hasSuperatoms={hasSuperatoms}
-          onSelectElement={(el) => {
-            setSelectedElement(el);
-            setActiveTool('atom');
+          components={moleculeComponents}
+          onSelectComponent={(atomIds, bondIds) => {
+            setSelectedAtomIds(new Set(atomIds));
+            setSelectedBondIds(new Set(bondIds));
+            setActiveTool('select');
           }}
-          onSelectGroup={(grpId) => {
-            setSelectedGroup(grpId);
-            setActiveTool('group');
-          }}
-          onSelectScaffold={(ringId) => {
-            setSelectedRing(ringId);
-            setActiveTool('ring');
-          }}
-          onExpandAllGroups={handleExpandAllGroups}
         />
       </div>
 

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { clean2DLayout, computeFullProperties, graphToSmiles, isValidCasNumber, smilesToGraph } from './chemEngine';
-import { computeBasicChemistry, expandSuperatoms } from './chemistry';
+import {
+  clean2DLayout,
+  computeFullProperties,
+  computeMultiMoleculeProperties,
+  graphToSmiles,
+  isValidCasNumber,
+  smilesToGraph,
+} from './chemEngine';
+import { computeBasicChemistry, expandSuperatoms, splitConnectedMolecules } from './chemistry';
 import {
   computeOptimalSproutAngle,
   computeRingDragPreview,
@@ -566,5 +573,31 @@ describe('ChemSketch Core Chemistry Engine', () => {
     // Point in the concave cutout outside L-shape must be false!
     expect(isPointInPolygon({ x: 70, y: 70 }, lPoly)).toBe(false);
     expect(isPointInPolygon({ x: -10, y: 50 }, lPoly)).toBe(false);
+  });
+
+  it('splits disconnected molecules left-to-right and computes independent properties for each', () => {
+    // Place Indole on the right (x=520) first, then Benzene on the left (x=150)
+    let multi: MoleculeGraph = { atoms: [], bonds: [] };
+    multi = applyRingPreview(multi, computeRingPlacement('indole', { x: 520, y: 200 }, multi));
+    multi = applyRingPreview(multi, computeRingPlacement('benzene', { x: 150, y: 200 }, multi));
+
+    const parts = splitConnectedMolecules(multi);
+    expect(parts).toHaveLength(2);
+
+    const entries = computeMultiMoleculeProperties(multi);
+    expect(entries).toHaveLength(2);
+
+    // Left-to-right sorting: #1 = Benzene (left), #2 = Indole (right)
+    expect(entries[0].index).toBe(1);
+    expect(entries[0].properties.formula).toBe('C₆H₆');
+    expect(entries[0].properties.molecularWeight).toBeCloseTo(78.11, 1);
+    expect(entries[0].atomIds).toHaveLength(6);
+    expect(entries[0].properties.valenceWarnings).toHaveLength(0);
+
+    expect(entries[1].index).toBe(2);
+    expect(entries[1].properties.formula).toBe('C₈H₇N');
+    expect(entries[1].properties.molecularWeight).toBeCloseTo(117.15, 1);
+    expect(entries[1].atomIds).toHaveLength(9);
+    expect(entries[1].properties.valenceWarnings).toHaveLength(0);
   });
 });

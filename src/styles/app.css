@@ -1185,3 +1185,181 @@ body,
   text-decoration: none;
   font-weight: 600;
 }
+
+/* Left Toolbar Flyout Triggers (Atoms / Functional Groups / Scaffolds) */
+.flyout-triggers {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.flyout-trigger-btn {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  padding: 3px 4px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: #1e293b;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  transition: all 0.12s ease;
+}
+
+.flyout-trigger-btn:hover,
+.flyout-trigger-btn.is-open {
+  background: #e2e8f0;
+  border-color: var(--border-strong);
+  color: var(--text-main);
+}
+
+.flyout-trigger-btn.active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent-hover);
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+}
+
+.flyout-trigger-btn.active .flyout-sub-label {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.flyout-trigger-btn.active .flyout-corner {
+  border-color: transparent transparent rgba(255, 255, 255, 0.9) transparent;
+}
+
+.flyout-main-glyph {
+  font-size: 13.5px;
+  font-weight: 750;
+  line-height: 1.1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flyout-group-glyph {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.flyout-sub-label {
+  font-size: 9.5px;
+  font-weight: 650;
+  color: var(--text-muted);
+  line-height: 1;
+}
+
+.flyout-corner {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 0 0 6px 6px;
+  border-color: transparent transparent #64748b transparent;
+  pointer-events: none;
+}
+
+.left-flyout-popover {
+  position: fixed;
+  left: 88px;
+  width: 272px;
+  max-height: calc(100vh - 76px);
+  overflow-y: auto;
+  z-index: 60;
+  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow-lg);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.left-flyout-popover.is-dragging {
+  border-color: var(--accent);
+  box-shadow: 0 18px 42px rgba(37, 99, 235, 0.22);
+}
+
+.flyout-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.flyout-header .hint-chip {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.atom-btn.drag-hover,
+.group-btn.drag-hover,
+.scaffold-btn.drag-hover {
+  background: var(--accent) !important;
+  border-color: var(--accent-hover) !important;
+  color: #ffffff !important;
+  transform: scale(1.04);
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.3);
+}
+
+/* Multi-Molecule Right Panel Header & Clickable Card Title */
+.multi-mol-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 9px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.multi-mol-count {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.mol-card-title-btn {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 750;
+  color: var(--accent);
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.mol-card-title-btn:hover {
+  background: var(--accent-soft);
+}
+

@@ -1,5 +1,5 @@
 import * as OCL from 'openchemlib';
-import { computeBasicChemistry, expandSuperatoms } from './chemistry';
+import { computeBasicChemistry, expandSuperatoms, splitConnectedMolecules } from './chemistry';
 import { fromMolfile, toMolfile } from './molfile';
 import { MoleculeGraph, MoleculeProperties, StereoLabels } from './types';
 
@@ -446,4 +446,26 @@ export function computeFullProperties(graph: MoleculeGraph): MoleculeProperties 
     lipinskiViolations,
     stereo,
   };
+}
+
+export interface MoleculeComponentEntry {
+  index: number;
+  atomIds: string[];
+  bondIds: string[];
+  graph: MoleculeGraph;
+  properties: MoleculeProperties;
+}
+
+/**
+ * Compute properties separately for every disconnected molecule on the canvas (sorted left-to-right).
+ */
+export function computeMultiMoleculeProperties(graph: MoleculeGraph): MoleculeComponentEntry[] {
+  const components = splitConnectedMolecules(graph);
+  return components.map((compGraph, idx) => ({
+    index: idx + 1,
+    atomIds: compGraph.atoms.map((a) => a.id),
+    bondIds: compGraph.bonds.map((b) => b.id),
+    graph: compGraph,
+    properties: computeFullProperties(compGraph),
+  }));
 }

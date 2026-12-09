@@ -116,6 +116,65 @@ export function countConnectedComponents(graph: MoleculeGraph): number {
 }
 
 /**
+ * Split a MoleculeGraph into its individual disconnected molecules (connected components),
+ * sorted intuitively left-to-right by centroid X (tie-breaking top-to-bottom by centroid Y).
+ */
+export function splitConnectedMolecules(graph: MoleculeGraph): MoleculeGraph[] {
+  if (graph.atoms.length === 0) return [];
+  const adj = new Map<string, string[]>();
+  const atomMap = new Map<string, Atom>();
+  for (const a of graph.atoms) {
+    adj.set(a.id, []);
+    atomMap.set(a.id, a);
+  }
+  for (const b of graph.bonds) {
+    adj.get(b.from)?.push(b.to);
+    adj.get(b.to)?.push(b.from);
+  }
+
+  const visited = new Set<string>();
+  const parts: Array<{ graph: MoleculeGraph; cx: number; cy: number }> = [];
+
+  for (const a of graph.atoms) {
+    if (visited.has(a.id)) continue;
+    const compAtomSet = new Set<string>();
+    const stack = [a.id];
+    visited.add(a.id);
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      compAtomSet.add(cur);
+      for (const nb of adj.get(cur) ?? []) {
+        if (!visited.has(nb)) {
+          visited.add(nb);
+          stack.push(nb);
+        }
+      }
+    }
+
+    const compAtoms = graph.atoms.filter((at) => compAtomSet.has(at.id));
+    const compBonds = graph.bonds.filter((bd) => compAtomSet.has(bd.from) && compAtomSet.has(bd.to));
+    let cx = 0;
+    let cy = 0;
+    for (const at of compAtoms) {
+      cx += at.x;
+      cy += at.y;
+    }
+    cx /= compAtoms.length;
+    cy /= compAtoms.length;
+
+    parts.push({
+      graph: { atoms: compAtoms, bonds: compBonds, name: graph.name },
+      cx,
+      cy,
+    });
+  }
+
+  // Sort left-to-right (if roughly same column within 24px, sort top-to-bottom)
+  parts.sort((p1, p2) => (Math.abs(p1.cx - p2.cx) > 24 ? p1.cx - p2.cx : p1.cy - p2.cy));
+  return parts.map((p) => p.graph);
+}
+
+/**
  * Compute Hill-system molecular formula, IUPAC average MW, monoisotopic exact mass,
  * counts, and valence warnings synchronously without external dependencies.
  */
