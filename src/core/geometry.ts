@@ -211,20 +211,20 @@ export const RING_TEMPLATES: Record<
   cyclopentane: { id: 'cyclopentane', label: 'Cyclopentane (5)', shortLabel: '5', spec: { sides: 5 } },
   cyclohexane:  { id: 'cyclohexane',  label: 'Cyclohexane (6)',  shortLabel: '6', spec: { sides: 6 } },
   benzene:      { id: 'benzene',      label: 'Benzene',          shortLabel: 'Ph', spec: { sides: 6, aromatic: true } },
-  pyridine:     { id: 'pyridine',     label: 'Pyridine',         shortLabel: 'Py', spec: { sides: 6, aromatic: true, heteroMap: { 0: 'N' } } },
+  pyridine:     { id: 'pyridine',     label: 'Pyridine',         shortLabel: 'Py', spec: { sides: 6, aromatic: true, heteroMap: { 3: 'N' } } },
   cycloheptane: { id: 'cycloheptane', label: 'Cycloheptane (7)', shortLabel: '7', spec: { sides: 7 } },
   cyclooctane:  { id: 'cyclooctane',  label: 'Cyclooctane (8)',  shortLabel: '8', spec: { sides: 8 } },
   naphthalene:  { id: 'naphthalene',  label: 'Naphthalene',      shortLabel: 'Naph', spec: { sides: 6, aromatic: true, bicyclic: 'naphthalene' } },
 
-  // MedChem Heterocycle & Bicyclic Scaffolds
-  piperidine:   { id: 'piperidine',   label: 'Piperidine',       shortLabel: 'Pip',  spec: { sides: 6, heteroMap: { 0: 'N' } } },
-  piperazine:   { id: 'piperazine',   label: 'Piperazine',       shortLabel: 'Pipz', spec: { sides: 6, heteroMap: { 0: 'N', 3: 'N' } } },
-  morpholine:   { id: 'morpholine',   label: 'Morpholine',       shortLabel: 'Mor',  spec: { sides: 6, heteroMap: { 0: 'N', 3: 'O' } } },
-  pyrrolidine:  { id: 'pyrrolidine',  label: 'Pyrrolidine',      shortLabel: 'Pyrr', spec: { sides: 5, heteroMap: { 0: 'N' } } },
-  thf:          { id: 'thf',          label: 'THF (Oxolane)',    shortLabel: 'THF',  spec: { sides: 5, heteroMap: { 0: 'O' } } },
-  imidazole:    { id: 'imidazole',    label: 'Imidazole',        shortLabel: 'Imid', spec: { sides: 5, heteroMap: { 0: 'N', 2: 'N' }, doubleEdges: [1, 3] } },
-  pyrazole:     { id: 'pyrazole',     label: 'Pyrazole',         shortLabel: 'Pyz',  spec: { sides: 5, heteroMap: { 0: 'N', 1: 'N' }, doubleEdges: [1, 3] } },
-  thiazole:     { id: 'thiazole',     label: 'Thiazole',         shortLabel: 'Thz',  spec: { sides: 5, heteroMap: { 0: 'S', 2: 'N' }, doubleEdges: [1, 3] } },
+  // MedChem Heterocycle & Bicyclic Scaffolds (vertex 0 is always C so attaching to existing C preserves all heteroatoms)
+  piperidine:   { id: 'piperidine',   label: 'Piperidine',       shortLabel: 'Pip',  spec: { sides: 6, heteroMap: { 3: 'N' } } },
+  piperazine:   { id: 'piperazine',   label: 'Piperazine',       shortLabel: 'Pipz', spec: { sides: 6, heteroMap: { 1: 'N', 4: 'N' } } },
+  morpholine:   { id: 'morpholine',   label: 'Morpholine',       shortLabel: 'Mor',  spec: { sides: 6, heteroMap: { 1: 'N', 4: 'O' } } },
+  pyrrolidine:  { id: 'pyrrolidine',  label: 'Pyrrolidine',      shortLabel: 'Pyrr', spec: { sides: 5, heteroMap: { 2: 'N' } } },
+  thf:          { id: 'thf',          label: 'THF (Oxolane)',    shortLabel: 'THF',  spec: { sides: 5, heteroMap: { 2: 'O' } } },
+  imidazole:    { id: 'imidazole',    label: 'Imidazole',        shortLabel: 'Imid', spec: { sides: 5, heteroMap: { 1: 'N', 3: 'N' }, doubleEdges: [2, 4] } },
+  pyrazole:     { id: 'pyrazole',     label: 'Pyrazole',         shortLabel: 'Pyz',  spec: { sides: 5, heteroMap: { 1: 'N', 2: 'N' }, doubleEdges: [2, 4] } },
+  thiazole:     { id: 'thiazole',     label: 'Thiazole',         shortLabel: 'Thz',  spec: { sides: 5, heteroMap: { 1: 'S', 3: 'N' }, doubleEdges: [2, 4] } },
   indole:       { id: 'indole',       label: 'Indole',           shortLabel: 'Ind',  spec: { sides: 6, aromatic: true, bicyclic: 'indole' } },
   quinoline:    { id: 'quinoline',    label: 'Quinoline',        shortLabel: 'Quin', spec: { sides: 6, aromatic: true, bicyclic: 'quinoline' } },
 };
@@ -241,6 +241,9 @@ export const MEDCHEM_SCAFFOLD_LIST: MedChemScaffoldId[] = [
   'indole',
   'quinoline',
 ];
+
+/** Tighter snap radius for secondary ring vertices so rings stay fixed-length unless intentionally landing on an existing atom */
+const RING_SECONDARY_SNAP_RADIUS = 11;
 
 function buildPolygonOnEdge(
   p0: Point,
@@ -281,103 +284,124 @@ function buildPolygonOnEdge(
   return pts;
 }
 
-function buildRegularPolygonAtCenter(
-  center: Point,
+/**
+ * Build a regular polygon of EXACT fixed `bondLength` where vertex 0 is pinned at `anchorPoint`
+ * and the ring extends outward along `outwardAngleRad`.
+ */
+function buildPolygonFromVertex0(
+  anchorPoint: Point,
   sides: number,
-  bondLength = BOND_LENGTH,
-  rotationOffset?: number
+  outwardAngleRad: number,
+  bondLength = BOND_LENGTH
 ): Point[] {
   const radius = bondLength / (2 * Math.sin(Math.PI / sides));
-  const defaultRot =
-    sides === 6
-      ? -Math.PI / 2
-      : sides === 4
-      ? Math.PI / 4
-      : -Math.PI / 2;
-  const rot = rotationOffset ?? defaultRot;
+  const cx = anchorPoint.x + Math.cos(outwardAngleRad) * radius;
+  const cy = anchorPoint.y + Math.sin(outwardAngleRad) * radius;
+  const startAngle = outwardAngleRad + Math.PI; // Vertex 0 sits EXACTLY at anchorPoint!
   const pts: Point[] = [];
   for (let i = 0; i < sides; i++) {
-    const a = rot + (i * 2 * Math.PI) / sides;
+    const a = startAngle + (i * 2 * Math.PI) / sides;
     pts.push({
-      x: center.x + Math.cos(a) * radius,
-      y: center.y + Math.sin(a) * radius,
+      x: cx + Math.cos(a) * radius,
+      y: cy + Math.sin(a) * radius,
     });
   }
   return pts;
 }
 
-function buildBicyclicPreview(
+/**
+ * Build a bicyclic scaffold (naphthalene / quinoline / indole) of EXACT fixed `bondLength`
+ * with vertex 0 pinned at `anchorPoint`, extending outward along `outwardAngleRad`.
+ */
+function buildBicyclicFromVertex0(
   kind: 'naphthalene' | 'quinoline' | 'indole',
-  cursor: Point,
+  anchorPoint: Point,
+  outwardAngleRad: number,
   graph: MoleculeGraph,
-  hoveredAtom: Atom | null
+  pinnedAtomId?: string,
+  bondLength = BOND_LENGTH
 ): RingPreview {
-  const r = BOND_LENGTH;
+  const r = bondLength;
   const dx = Math.cos(Math.PI / 6) * r;
   const dy = Math.sin(Math.PI / 6) * r;
-  let cx = cursor.x;
-  let cy = cursor.y;
-  let rot = 0;
-  if (hoveredAtom) {
-    const ang = computeOptimalSproutAngle(hoveredAtom.id, graph);
-    rot = ang;
-    cx = hoveredAtom.x + Math.cos(ang) * r;
-    cy = hoveredAtom.y + Math.sin(ang) * r;
-  }
 
+  // Define local coordinates with the far-left vertex at (-2*dx, -dy) -> shift so vertex 0 is at (0, 0)
+  // Actually place far-left vertex of benzene (point-left along -X) at (0, 0) so scaffold extends cleanly along +X!
   let rawVerts: Array<{ x: number; y: number; el: string }>;
   let edges: Array<{ from: number; to: number; order: BondOrder }>;
 
+  // Benzene ring oriented with vertex 0 at (0, 0) and shared edge (2)-(3) vertical on the right:
+  // v0 = (0, 0)
+  // v1 = (dx, -dy)
+  // v2 = (2*dx, 0) ... wait: for vertical shared edge at x = 2*dx?
+  // Let's keep standard flat-top / point-left hexagon with EXACT side length `r`:
+  // Center of left ring at (r, 0):
+  // v0 = (0, 0)        [angle 180°]
+  // v1 = (r/2, -dx)    [angle 240°]
+  // v2 = (3*r/2, -dx)  [angle 300°]  -- shared edge v2 -> v3 has length 2*dx? No, distance = r!
+  // Let's verify: (3r/2 - r/2) = r; height = dx = r*sqrt(3)/2 -> distance v1-v2 = r!
+  // v3 = (2*r, 0)      [angle 0°]
+  // v4 = (3*r/2, +dx)  [angle 60°]
+  // v5 = (r/2, +dx)    [angle 120°]
+  // Notice EVERY edge of v0..v5 has exact length r!
+  // Now fuse the second ring onto edge v2 (3r/2, -dx) -> v3 (2r, 0) OR onto vertical edge:
+  // Even cleaner: use regular hexagon with vertical shared edge on right, shifted so v0 (leftmost) is at (0,0):
+  // Left ring center at (dx, dy) -> wait: with point-up hexagon of radius r, vertices are at:
+  // (-dx, -dy), (0, -r), (+dx, -dy), (+dx, +dy), (0, +r), (-dx, +dy).
+  // Shift by (+dx, +dy) so v0 = (0, 0), v5 = (0, 2*dy = r), shared edge on right is v2=(2*dx, 0) to v3=(2*dx, r)!
+  // Let's check EVERY edge length:
+  // v0=(0,0) -> v1=(dx,-dy): hypot(dx, dy) = r!
+  // v1=(dx,-dy) -> v2=(2*dx,0): hypot(dx, dy) = r!
+  // v2=(2*dx,0) -> v3=(2*dx,r): length = r!
+  // v3=(2*dx,r) -> v4=(dx,r+dy): hypot(dx, dy) = r!
+  // v4=(dx,r+dy) -> v5=(0,r): hypot(dx, dy) = r!
+  // v5=(0,r) -> v0=(0,0): length = r!
+  // Shift vertically by -dy? No, keep v0=(0,0) so v0 is EXACTLY at (0,0) and shift rotation slightly so centroid aligns along +X!
+  const v0 = { x: 0, y: 0, el: 'C' };
+  const v1 = { x: dx, y: -dy, el: 'C' };
+  const v2 = { x: 2 * dx, y: 0, el: 'C' };
+  const v3 = { x: 2 * dx, y: r, el: 'C' };
+  const v4 = { x: dx, y: r + dy, el: 'C' };
+  const v5 = { x: 0, y: r, el: 'C' };
+
   if (kind === 'indole') {
-    // Left benzene ring (vertices 0..5, shared vertical edge 1 -> 2 at x=0, y=-dy..+dy)
-    // Right pyrrole 5-ring fused onto edge 1 (0, -dy) -> 2 (0, +dy)
-    const pentEdge = buildPolygonOnEdge({ x: 0, y: -dy }, { x: 0, y: dy }, 5, -1);
+    const pent = buildPolygonOnEdge(v2, v3, 5, -1);
     rawVerts = [
-      { x: -dx, y: -r, el: 'C' },
-      { x: 0, y: -dy, el: 'C' },
-      { x: 0, y: dy, el: 'C' },
-      { x: -dx, y: r, el: 'C' },
-      { x: -2 * dx, y: dy, el: 'C' },
-      { x: -2 * dx, y: -dy, el: 'C' },
-      // Pyrrole 3 remaining vertices: pentEdge[2] (bottom-right), pentEdge[3] (far-right), pentEdge[4] (top-right)
-      { x: pentEdge[2].x, y: pentEdge[2].y, el: 'N' },
-      { x: pentEdge[3].x, y: pentEdge[3].y, el: 'C' },
-      { x: pentEdge[4].x, y: pentEdge[4].y, el: 'C' },
+      v0, v1, v2, v3, v4, v5,
+      { x: pent[2].x, y: pent[2].y, el: 'N' },
+      { x: pent[3].x, y: pent[3].y, el: 'C' },
+      { x: pent[4].x, y: pent[4].y, el: 'C' },
     ];
     edges = [
-      { from: 0, to: 1, order: 1 },
-      { from: 1, to: 2, order: 2 },
-      { from: 2, to: 3, order: 1 },
-      { from: 3, to: 4, order: 2 },
-      { from: 4, to: 5, order: 1 },
-      { from: 5, to: 0, order: 2 },
-      { from: 2, to: 6, order: 1 },
+      { from: 0, to: 1, order: 2 },
+      { from: 1, to: 2, order: 1 },
+      { from: 2, to: 3, order: 2 },
+      { from: 3, to: 4, order: 1 },
+      { from: 4, to: 5, order: 2 },
+      { from: 5, to: 0, order: 1 },
+      { from: 3, to: 6, order: 1 },
       { from: 6, to: 7, order: 1 },
       { from: 7, to: 8, order: 2 },
-      { from: 8, to: 1, order: 1 },
+      { from: 8, to: 2, order: 1 },
     ];
   } else {
-    // Naphthalene or Quinoline (N at vertex 9, bottom-right of pyridine ring)
+    // Naphthalene or Quinoline: fuse second 6-ring onto vertical edge v2 -> v3
+    const hex2 = buildPolygonOnEdge(v2, v3, 6, -1);
     rawVerts = [
-      { x: -dx, y: -r, el: 'C' },
-      { x: 0, y: -dy, el: 'C' },
-      { x: 0, y: dy, el: 'C' },
-      { x: -dx, y: r, el: 'C' },
-      { x: -2 * dx, y: dy, el: 'C' },
-      { x: -2 * dx, y: -dy, el: 'C' },
-      { x: dx, y: -r, el: 'C' },
-      { x: 2 * dx, y: -dy, el: 'C' },
-      { x: 2 * dx, y: dy, el: 'C' },
-      { x: dx, y: r, el: kind === 'quinoline' ? 'N' : 'C' },
+      v0, v1, v2, v3, v4, v5,
+      { x: hex2[2].x, y: hex2[2].y, el: kind === 'quinoline' ? 'N' : 'C' },
+      { x: hex2[3].x, y: hex2[3].y, el: 'C' },
+      { x: hex2[4].x, y: hex2[4].y, el: 'C' },
+      { x: hex2[5].x, y: hex2[5].y, el: 'C' },
     ];
     edges = [
-      { from: 0, to: 1, order: 1 },
-      { from: 1, to: 2, order: 2 },
-      { from: 2, to: 3, order: 1 },
-      { from: 3, to: 4, order: 2 },
-      { from: 4, to: 5, order: 1 },
-      { from: 5, to: 0, order: 2 },
-      { from: 1, to: 6, order: 1 },
+      { from: 0, to: 1, order: 2 },
+      { from: 1, to: 2, order: 1 },
+      { from: 2, to: 3, order: 2 },
+      { from: 3, to: 4, order: 1 },
+      { from: 4, to: 5, order: 2 },
+      { from: 5, to: 0, order: 1 },
+      { from: 3, to: 6, order: 1 },
       { from: 6, to: 7, order: 2 },
       { from: 7, to: 8, order: 1 },
       { from: 8, to: 9, order: 2 },
@@ -385,12 +409,33 @@ function buildBicyclicPreview(
     ];
   }
 
+  // Align local centroid direction along outwardAngleRad while keeping v0 strictly at (0,0)
+  let lcx = 0;
+  let lcy = 0;
+  for (const rv of rawVerts) {
+    lcx += rv.x;
+    lcy += rv.y;
+  }
+  lcx /= rawVerts.length;
+  lcy /= rawVerts.length;
+  const localAxis = Math.atan2(lcy, lcx);
+  const rot = outwardAngleRad - localAxis;
   const cosR = Math.cos(rot);
   const sinR = Math.sin(rot);
-  const vertices = rawVerts.map((pt) => {
-    const rx = cx + pt.x * cosR - pt.y * sinR;
-    const ry = cy + pt.x * sinR + pt.y * cosR;
-    const snap = findNearestAtom({ x: rx, y: ry }, graph.atoms, SNAP_MERGE_RADIUS);
+
+  const vertices = rawVerts.map((pt, idx) => {
+    if (idx === 0) {
+      const pinned = pinnedAtomId ? graph.atoms.find((a) => a.id === pinnedAtomId) : undefined;
+      return {
+        x: anchorPoint.x,
+        y: anchorPoint.y,
+        element: pinned ? pinned.element : pt.el,
+        mergedAtomId: pinnedAtomId,
+      };
+    }
+    const rx = anchorPoint.x + pt.x * cosR - pt.y * sinR;
+    const ry = anchorPoint.y + pt.x * sinR + pt.y * cosR;
+    const snap = findNearestAtom({ x: rx, y: ry }, graph.atoms, RING_SECONDARY_SNAP_RADIUS);
     return {
       x: snap ? snap.x : rx,
       y: snap ? snap.y : ry,
@@ -398,12 +443,74 @@ function buildBicyclicPreview(
       mergedAtomId: snap?.id,
     };
   });
+
+  return { vertices, edges };
+}
+
+function buildRingVerticesAndEdges(
+  templateId: RingTemplateId,
+  pts: Point[],
+  graph: MoleculeGraph,
+  options: {
+    pinnedVertex0AtomId?: string;
+    fusedBondOrder?: BondOrder;
+    allowSecondarySnap?: boolean;
+  } = {}
+): RingPreview {
+  const spec = RING_TEMPLATES[templateId].spec;
+  const { pinnedVertex0AtomId, fusedBondOrder, allowSecondarySnap = true } = options;
+
+  const vertices = pts.map((pt, idx) => {
+    const defaultEl = spec.heteroMap?.[idx] ?? 'C';
+    if (idx === 0 && pinnedVertex0AtomId) {
+      const pinned = graph.atoms.find((a) => a.id === pinnedVertex0AtomId);
+      return {
+        x: pinned ? pinned.x : pt.x,
+        y: pinned ? pinned.y : pt.y,
+        element: pinned ? pinned.element : defaultEl,
+        mergedAtomId: pinnedVertex0AtomId,
+      };
+    }
+    const snap = allowSecondarySnap
+      ? findNearestAtom(pt, graph.atoms, RING_SECONDARY_SNAP_RADIUS)
+      : null;
+    return {
+      x: snap ? snap.x : pt.x,
+      y: snap ? snap.y : pt.y,
+      element: snap ? snap.element : defaultEl,
+      mergedAtomId: snap?.id,
+    };
+  });
+
+  let doubleOffset = 0;
+  if (spec.aromatic && fusedBondOrder === 2) {
+    doubleOffset = 0;
+  } else if (spec.aromatic && fusedBondOrder === 1) {
+    doubleOffset = 1;
+  }
+
+  const explicitDoubles = spec.doubleEdges ? new Set(spec.doubleEdges) : null;
+  const edges: Array<{ from: number; to: number; order: BondOrder }> = [];
+  for (let i = 0; i < spec.sides; i++) {
+    const next = (i + 1) % spec.sides;
+    let order: BondOrder = 1;
+    if (explicitDoubles) {
+      order = explicitDoubles.has(i) ? 2 : 1;
+    } else if (spec.aromatic && i % 2 === doubleOffset) {
+      order = 2;
+    }
+    edges.push({ from: i, to: next, order });
+  }
+
   return { vertices, edges };
 }
 
 /**
- * Compute live preview & placement geometry for any cyclic ring or MedChem scaffold template
- * supporting free placement, bond fusion, and atom vertex attachment.
+ * Compute live preview & placement geometry for any cyclic ring or MedChem scaffold template.
+ * - Default bond length is STRICTLY FIXED at `BOND_LENGTH` (46px).
+ * - Bond length adapts ONLY when fusing onto an existing bond (2+ existing atoms) or when
+ *   a secondary vertex intentionally coincides with a surrounding atom.
+ * - Vertex 0 always sits directly on the hovered atom / click junction point!
  */
 export function computeRingPlacement(
   templateId: RingTemplateId,
@@ -411,15 +518,24 @@ export function computeRingPlacement(
   graph: MoleculeGraph
 ): RingPreview {
   const spec = RING_TEMPLATES[templateId].spec;
-  const hoveredAtom = findNearestAtom(cursor, graph.atoms, ATOM_HIT_RADIUS + 2);
+  const hoveredAtom = findNearestAtom(cursor, graph.atoms, ATOM_HIT_RADIUS + 4);
   const hoveredBond = hoveredAtom ? null : findNearestBond(cursor, graph, BOND_HIT_DISTANCE + 3);
   const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
 
   if (spec.bicyclic) {
-    return buildBicyclicPreview(spec.bicyclic, cursor, graph, hoveredAtom);
+    if (hoveredAtom) {
+      const sproutAngle = computeOptimalSproutAngle(hoveredAtom.id, graph);
+      return buildBicyclicFromVertex0(
+        spec.bicyclic,
+        { x: hoveredAtom.x, y: hoveredAtom.y },
+        sproutAngle,
+        graph,
+        hoveredAtom.id,
+        BOND_LENGTH
+      );
+    }
+    return buildBicyclicFromVertex0(spec.bicyclic, cursor, 0, graph, undefined, BOND_LENGTH);
   }
-
-  let pts: Point[];
 
   if (hoveredBond) {
     const a1 = atomMap.get(hoveredBond.from)!;
@@ -443,6 +559,7 @@ export function computeRingPlacement(
 
     const sPlus = scoreCandidate(candPlus);
     const sMinus = scoreCandidate(candMinus);
+    let pts: Point[];
     if (Math.abs(sPlus - sMinus) > 5) {
       pts = sPlus >= sMinus ? candPlus : candMinus;
     } else {
@@ -451,82 +568,70 @@ export function computeRingPlacement(
       const cross = (a2.x - a1.x) * (cursor.y - midY) - (a2.y - a1.y) * (cursor.x - midX);
       pts = cross >= 0 ? candPlus : candMinus;
     }
-  } else if (hoveredAtom) {
+    return buildRingVerticesAndEdges(templateId, pts, graph, {
+      fusedBondOrder: hoveredBond.order,
+      allowSecondarySnap: true,
+    });
+  }
+
+  if (hoveredAtom) {
     const sproutAngle = computeOptimalSproutAngle(hoveredAtom.id, graph);
-    const radius = BOND_LENGTH / (2 * Math.sin(Math.PI / spec.sides));
-    const center = {
-      x: hoveredAtom.x + Math.cos(sproutAngle) * radius,
-      y: hoveredAtom.y + Math.sin(sproutAngle) * radius,
-    };
-    pts = buildRegularPolygonAtCenter(center, spec.sides, BOND_LENGTH, sproutAngle + Math.PI);
-  } else {
-    pts = buildRegularPolygonAtCenter(cursor, spec.sides, BOND_LENGTH);
+    const pts = buildPolygonFromVertex0(
+      { x: hoveredAtom.x, y: hoveredAtom.y },
+      spec.sides,
+      sproutAngle,
+      BOND_LENGTH
+    );
+    return buildRingVerticesAndEdges(templateId, pts, graph, {
+      pinnedVertex0AtomId: hoveredAtom.id,
+      allowSecondarySnap: true,
+    });
   }
 
-  const vertices = pts.map((pt, idx) => {
-    const snap = findNearestAtom(pt, graph.atoms, SNAP_MERGE_RADIUS);
-    const defaultEl = spec.heteroMap?.[idx] ?? 'C';
-    return {
-      x: snap ? snap.x : pt.x,
-      y: snap ? snap.y : pt.y,
-      element: snap ? snap.element : defaultEl,
-      mergedAtomId: snap?.id,
-    };
+  // Pure free placement: vertex 0 pinned at cursor, extending downward (classic point-up 6-ring when outward = +90°!)
+  const defaultOutward = Math.PI / 2;
+  const pts = buildPolygonFromVertex0(cursor, spec.sides, defaultOutward, BOND_LENGTH);
+  return buildRingVerticesAndEdges(templateId, pts, graph, {
+    allowSecondarySnap: true,
   });
-
-  let doubleOffset = 0;
-  if (spec.aromatic && hoveredBond && hoveredBond.order === 2) {
-    doubleOffset = 0;
-  } else if (spec.aromatic && hoveredBond && hoveredBond.order === 1) {
-    doubleOffset = 1;
-  }
-
-  const explicitDoubles = spec.doubleEdges ? new Set(spec.doubleEdges) : null;
-  const edges: Array<{ from: number; to: number; order: BondOrder }> = [];
-  for (let i = 0; i < spec.sides; i++) {
-    const next = (i + 1) % spec.sides;
-    let order: BondOrder = 1;
-    if (explicitDoubles) {
-      order = explicitDoubles.has(i) ? 2 : 1;
-    } else if (spec.aromatic && i % 2 === doubleOffset) {
-      order = 2;
-    }
-    edges.push({ from: i, to: next, order });
-  }
-
-  return { vertices, edges };
 }
 
 export interface RingDragAnchor {
   mode: 'free' | 'atom' | 'bond';
+  /** Fixed attachment junction point (atom vertex, clicked junction point, or fused bond midpoint) */
   point: Point;
   atomId?: string;
   bondId?: string;
+  baseOutwardAngle: number;
   basePreview: RingPreview;
 }
 
 /**
- * Capture the anchor context when the user presses down with a Ring/Scaffold tool
- * so dragging can smoothly rotate (free/atom) or flip side (bond fusion).
+ * Capture the fixed attachment junction when pressing down with a Ring/Scaffold tool.
+ * Rotating during drag ALWAYS pivots strictly around this fixed junction point with fixed BOND_LENGTH!
  */
 export function createRingDragAnchor(
   templateId: RingTemplateId,
   cursor: Point,
   graph: MoleculeGraph
 ): RingDragAnchor {
-  const hoveredAtom = findNearestAtom(cursor, graph.atoms, ATOM_HIT_RADIUS + 2);
+  const spec = RING_TEMPLATES[templateId].spec;
+  const hoveredAtom = findNearestAtom(cursor, graph.atoms, ATOM_HIT_RADIUS + 4);
   const hoveredBond = hoveredAtom ? null : findNearestBond(cursor, graph, BOND_HIT_DISTANCE + 3);
   const basePreview = computeRingPlacement(templateId, cursor, graph);
 
   if (hoveredAtom) {
+    const sproutAngle = computeOptimalSproutAngle(hoveredAtom.id, graph);
     return {
       mode: 'atom',
       point: { x: hoveredAtom.x, y: hoveredAtom.y },
       atomId: hoveredAtom.id,
+      baseOutwardAngle: sproutAngle,
       basePreview,
     };
   }
-  if (hoveredBond) {
+
+  if (hoveredBond && !spec.bicyclic) {
     const a1 = graph.atoms.find((a) => a.id === hoveredBond.from);
     const a2 = graph.atoms.find((a) => a.id === hoveredBond.to);
     const mid = a1 && a2 ? { x: (a1.x + a2.x) / 2, y: (a1.y + a2.y) / 2 } : cursor;
@@ -534,18 +639,37 @@ export function createRingDragAnchor(
       mode: 'bond',
       point: mid,
       bondId: hoveredBond.id,
+      baseOutwardAngle: 0,
       basePreview,
     };
   }
+
+  // If a vertex of the free preview snapped onto an existing atom, lock THAT atom as the fixed junction!
+  const snappedVert = basePreview.vertices.find((v) => v.mergedAtomId);
+  if (snappedVert?.mergedAtomId) {
+    const sproutAngle = computeOptimalSproutAngle(snappedVert.mergedAtomId, graph);
+    return {
+      mode: 'atom',
+      point: { x: snappedVert.x, y: snappedVert.y },
+      atomId: snappedVert.mergedAtomId,
+      baseOutwardAngle: sproutAngle,
+      basePreview: computeRingPlacement(templateId, { x: snappedVert.x, y: snappedVert.y }, graph),
+    };
+  }
+
+  // Free placement: keep the initial clicked junction point (vertex 0) fixed and swing the ring from it!
   return {
     mode: 'free',
     point: cursor,
+    baseOutwardAngle: spec.bicyclic ? 0 : Math.PI / 2,
     basePreview,
   };
 }
 
 /**
- * Rotate or orient a Ring/Scaffold preview interactively while dragging after mouseDown.
+ * Interactively orient a Ring/Scaffold while dragging around its FIXED junction point.
+ * Always reconstructs from exact fixed `BOND_LENGTH` (46px) so bond lengths never drift or distort,
+ * adapting only when fusing onto an existing bond or merging onto surrounding atoms.
  */
 export function computeRingDragPreview(
   templateId: RingTemplateId,
@@ -556,7 +680,7 @@ export function computeRingDragPreview(
 ): { preview: RingPreview; angleDeg: number } {
   const spec = RING_TEMPLATES[templateId].spec;
 
-  // Bond fusion mode: flip the fused ring to whichever side of the bond the cursor is dragged toward
+  // Bond fusion mode: keep both fused junction atoms fixed and flip to the side the cursor is dragged toward
   if (anchor.mode === 'bond' && anchor.bondId && !spec.bicyclic) {
     const bond = graph.bonds.find((b) => b.id === anchor.bondId);
     const a1 = bond ? graph.atoms.find((a) => a.id === bond.from) : undefined;
@@ -565,74 +689,45 @@ export function computeRingDragPreview(
       const cross = (a2.x - a1.x) * (cursor.y - anchor.point.y) - (a2.y - a1.y) * (cursor.x - anchor.point.x);
       const sideSign: 1 | -1 = cross >= 0 ? 1 : -1;
       const pts = buildPolygonOnEdge(a1, a2, spec.sides, sideSign);
-      const vertices = pts.map((pt, idx) => {
-        const snap = findNearestAtom(pt, graph.atoms, SNAP_MERGE_RADIUS);
-        const defaultEl = spec.heteroMap?.[idx] ?? 'C';
-        return {
-          x: snap ? snap.x : pt.x,
-          y: snap ? snap.y : pt.y,
-          element: snap ? snap.element : defaultEl,
-          mergedAtomId: snap?.id,
-        };
-      });
       return {
-        preview: { vertices, edges: anchor.basePreview.edges },
+        preview: buildRingVerticesAndEdges(templateId, pts, graph, {
+          fusedBondOrder: bond.order,
+          allowSecondarySnap: true,
+        }),
         angleDeg: sideSign > 0 ? 0 : 180,
       };
     }
   }
 
-  // Free or Atom-attached mode: rotate basePreview cleanly around anchor.point!
-  const baseVerts = anchor.basePreview.vertices;
-  if (baseVerts.length === 0) {
-    return { preview: anchor.basePreview, angleDeg: 0 };
-  }
-
-  // Reference angle of the base preview's centroid relative to anchor.point
-  let cx = 0;
-  let cy = 0;
-  for (const v of baseVerts) {
-    cx += v.x;
-    cy += v.y;
-  }
-  cx /= baseVerts.length;
-  cy /= baseVerts.length;
-
-  const baseRefAngle =
-    anchor.mode === 'atom'
-      ? Math.atan2(cy - anchor.point.y, cx - anchor.point.x)
-      : -Math.PI / 2;
-
+  // Atom-attached OR Free junction mode: keep anchor.point (vertex 0) strictly FIXED and swing outward toward cursor!
   const rawPointerAngle = Math.atan2(cursor.y - anchor.point.y, cursor.x - anchor.point.x);
-  const targetAngle = freeAngle ? rawPointerAngle : snapAngle(rawPointerAngle, 15);
-  let deltaRad = targetAngle - baseRefAngle;
+  const targetOutward = freeAngle ? rawPointerAngle : snapAngle(rawPointerAngle, 15);
+
+  let deltaRad = targetOutward - anchor.baseOutwardAngle;
   while (deltaRad > Math.PI) deltaRad -= Math.PI * 2;
   while (deltaRad < -Math.PI) deltaRad += Math.PI * 2;
-
-  const cosD = Math.cos(deltaRad);
-  const sinD = Math.sin(deltaRad);
-
-  const rotatedVertices = baseVerts.map((v) => {
-    // Keep pinned anchor atom stationary
-    if (anchor.mode === 'atom' && anchor.atomId && v.mergedAtomId === anchor.atomId) {
-      return { ...v };
-    }
-    const dx = v.x - anchor.point.x;
-    const dy = v.y - anchor.point.y;
-    const rx = anchor.point.x + dx * cosD - dy * sinD;
-    const ry = anchor.point.y + dx * sinD + dy * cosD;
-    const snap = findNearestAtom({ x: rx, y: ry }, graph.atoms, SNAP_MERGE_RADIUS);
-    return {
-      x: snap ? snap.x : rx,
-      y: snap ? snap.y : ry,
-      element: snap ? snap.element : v.element,
-      mergedAtomId: snap?.id,
-    };
-  });
-
   const deg = Math.round((deltaRad * 180) / Math.PI);
+
+  if (spec.bicyclic) {
+    return {
+      preview: buildBicyclicFromVertex0(
+        spec.bicyclic,
+        anchor.point,
+        targetOutward,
+        graph,
+        anchor.atomId,
+        BOND_LENGTH
+      ),
+      angleDeg: deg,
+    };
+  }
+
+  const pts = buildPolygonFromVertex0(anchor.point, spec.sides, targetOutward, BOND_LENGTH);
   return {
-    preview: { vertices: rotatedVertices, edges: anchor.basePreview.edges },
+    preview: buildRingVerticesAndEdges(templateId, pts, graph, {
+      pinnedVertex0AtomId: anchor.atomId,
+      allowSecondarySnap: true,
+    }),
     angleDeg: deg,
   };
 }

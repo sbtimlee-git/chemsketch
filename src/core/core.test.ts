@@ -480,23 +480,74 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(isValidCasNumber('not-a-cas')).toBe(false);
   });
 
-  it('rotates ring/scaffold templates smoothly during click-and-drag placement', () => {
+  it('keeps the initial junction vertex fixed while rotating rings/scaffolds with exact fixed bond length', () => {
     const empty: MoleculeGraph = { atoms: [], bonds: [] };
     const anchor = createRingDragAnchor('benzene', { x: 200, y: 200 }, empty);
     expect(anchor.mode).toBe('free');
+    // Vertex 0 is pinned right at the clicked junction (200, 200)
+    expect(anchor.basePreview.vertices[0].x).toBeCloseTo(200, 5);
+    expect(anchor.basePreview.vertices[0].y).toBeCloseTo(200, 5);
 
-    // Drag right (+90° from -90° top reference -> angleDeg = +90°)
-    const { preview, angleDeg } = computeRingDragPreview(
+    // Drag right (outward angle = 0°) -> vertex 0 MUST stay fixed at (200, 200) while ring swings right!
+    const { preview } = computeRingDragPreview(
       'benzene',
       anchor,
-      { x: 260, y: 200 },
+      { x: 280, y: 200 },
       empty,
       false
     );
-    expect(angleDeg).toBe(90);
-    // Vertex 0 originally at top (200, 200-46) should now be on the right (200+46, 200)
-    expect(preview.vertices[0].x).toBeCloseTo(246, 1);
-    expect(preview.vertices[0].y).toBeCloseTo(200, 1);
+    expect(preview.vertices[0].x).toBeCloseTo(200, 5);
+    expect(preview.vertices[0].y).toBeCloseTo(200, 5);
+    // Center of ring moved right to (246, 200) -> opposite vertex 3 is at (292, 200)
+    expect(preview.vertices[3].x).toBeCloseTo(292, 1);
+    expect(preview.vertices[3].y).toBeCloseTo(200, 1);
+    // EVERY single edge has exact fixed length = 46px
+    for (const e of preview.edges) {
+      const a = preview.vertices[e.from];
+      const b = preview.vertices[e.to];
+      expect(Math.hypot(b.x - a.x, b.y - a.y)).toBeCloseTo(46, 3);
+    }
+
+    // Attaching Indole to an existing atom keeps that atom strictly fixed during drag rotation & preserves exact 46px edges
+    const chain: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 100, y: 200, charge: 0 },
+        { id: 'c1', element: 'C', x: 146, y: 200, charge: 0 },
+      ],
+      bonds: [{ id: 'b1', from: 'c0', to: 'c1', order: 1, stereo: 'none' }],
+    };
+    const indAnchor = createRingDragAnchor('indole', { x: 146, y: 200 }, chain);
+    expect(indAnchor.mode).toBe('atom');
+    expect(indAnchor.atomId).toBe('c1');
+    const { preview: indRot } = computeRingDragPreview('indole', indAnchor, { x: 146, y: 120 }, chain, false);
+    expect(indRot.vertices[0].x).toBeCloseTo(146, 5);
+    expect(indRot.vertices[0].y).toBeCloseTo(200, 5);
+    expect(indRot.vertices[0].mergedAtomId).toBe('c1');
+    for (const e of indRot.edges) {
+      const a = indRot.vertices[e.from];
+      const b = indRot.vertices[e.to];
+      expect(Math.hypot(b.x - a.x, b.y - a.y)).toBeCloseTo(46, 2);
+    }
+
+    // Attaching Pyridine to an existing Carbon atom preserves the N heteroatom!
+    const pyAnchor = createRingDragAnchor('pyridine', { x: 146, y: 200 }, chain);
+    const withPy = applyRingPreview(chain, pyAnchor.basePreview);
+    expect(withPy.atoms.some((a) => a.element === 'N')).toBe(true);
+
+    // Fusing onto an existing 60px bond adapts ring edge length to 60px to incorporate both atoms
+    const stretched: MoleculeGraph = {
+      atoms: [
+        { id: 's0', element: 'C', x: 100, y: 100, charge: 0 },
+        { id: 's1', element: 'C', x: 160, y: 100, charge: 0 },
+      ],
+      bonds: [{ id: 'sb1', from: 's0', to: 's1', order: 1, stereo: 'none' }],
+    };
+    const fused = computeRingPlacement('benzene', { x: 130, y: 100 }, stretched);
+    const edgeLen = Math.hypot(
+      fused.vertices[2].x - fused.vertices[1].x,
+      fused.vertices[2].y - fused.vertices[1].y
+    );
+    expect(edgeLen).toBeCloseTo(60, 1);
   });
 
   it('selects atoms accurately inside concave and convex freehand lasso polygons', () => {
