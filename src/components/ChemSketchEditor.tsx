@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Download,
   Eraser,
   FlaskConical,
+  FlipHorizontal2,
+  FlipVertical2,
   Maximize2,
   Minus,
   MousePointer2,
@@ -12,8 +15,10 @@ import {
   RotateCcw,
   RotateCw,
   Send,
+  Share2,
   Sparkles,
   Trash2,
+  Type,
   Undo2,
   Upload,
   ZoomIn,
@@ -29,9 +34,9 @@ import {
 } from '../core/chemEngine';
 import { expandSuperatoms } from '../core/chemistry';
 import { RING_TEMPLATES } from '../core/geometry';
-import { rotateAtoms } from '../core/graphOps';
+import { cloneSelection, flipAtoms, rotateAtoms } from '../core/graphOps';
 import { toMolfile, toSdf } from '../core/molfile';
-import { ExportPayload, MoleculeGraph, RingTemplateId, ToolType } from '../core/types';
+import { Atom, Bond, CoreRingTemplateId, ExportPayload, MoleculeGraph, RingTemplateId, ToolType } from '../core/types';
 import { ExportModal, ImportModal } from './ImportExportModals';
 import { PropertiesPanel } from './PropertiesPanel';
 import { SketchCanvas, ViewportState } from './SketchCanvas';
@@ -53,10 +58,11 @@ export interface ChemSketchEditorProps {
   onExport?: (payload: ExportPayload) => void;
 }
 
-const EMPTY_GRAPH: MoleculeGraph = { atoms: [], bonds: [], name: 'Untitled' };
+const EMPTY_GRAPH: MoleculeGraph = { atoms: [], bonds: [], annotations: [], name: 'Untitled' };
 const MAX_HISTORY = 80;
+const AUTOSAVE_KEY = 'chemsketch_autosave_v1';
 
-const RING_LIST: RingTemplateId[] = [
+const CORE_RING_LIST: CoreRingTemplateId[] = [
   'cyclopropane',
   'cyclobutane',
   'cyclopentane',
@@ -69,19 +75,22 @@ const RING_LIST: RingTemplateId[] = [
 ];
 
 const TOOL_HINTS: Record<ToolType, string> = {
-  select: '선택/이동/회전: 드래그로 선택·이동, 상단 파란 핸들 드래그로 회전(Shift: 15° 스냅), Ctrl+A 전체 선택',
-  erase: '지우개: 원소/작용기 클릭 시 카본체인을 유지하며 라벨 제거, 일반 탄소 클릭 시 삭제 (우클릭: 단일결합 복귀)',
-  'bond-single': '단일 결합: 클릭 시 120° 연장(삼중결합 끝에서는 180° 직선), 우클릭 시 지우개 전환',
-  'bond-double': '이중 결합: 빈 공간/원자에서 이중 결합 생성, 기존 결합 클릭 시 이중 결합 토글',
-  'bond-triple': '삼중 결합: 단일결합 끝에서 180° 직선으로 연장, 기존 말단 결합 클릭 시 직선 삼중결합 변환',
-  'bond-wedge': '쐐기(Wedge) 입체 결합: 앞쪽 입체 결합 지정 (재클릭 시 방향 반전)',
-  'bond-dash': '점선(Dash) 입체 결합: 뒤쪽 입체 결합 지정 (재클릭 시 방향 반전)',
+  select: '선택/이동/회전: 드래그 선택·이동, 상단 파란 핸들 회전, Ctrl+C/V 복사·붙여넣기, Ctrl+A 전체 선택',
+  erase: '지우개: 원소/작용기 클릭 시 카본체인 유지하며 라벨 제거, 일반 탄소/주석 클릭 시 삭제 (우클릭: 단일결합 복귀)',
+  'bond-single': '단일 결합: 클릭 시 120° 연장(삼중결합 끝은 180° 직선), 우클릭 시 지우개 전환',
+  'bond-double': '이중 결합: 인접 결합과 끊김 없이 이어지는 이중 결합 생성/토글',
+  'bond-triple': '삼중 결합: 단일결합 끝에서 180° 직선 연장, 말단 결합 클릭 시 직선 삼중결합 변환',
+  'bond-wedge': '쐐기(Wedge) 입체 결합: 앞쪽 입체 결합 지정 (재클릭 시 방향 반전, R/S 자동 계산)',
+  'bond-dash': '점선(Dash) 입체 결합: 뒤쪽 입체 결합 지정 (재클릭 시 방향 반전, R/S 자동 계산)',
   chain: '탄소 사슬 도구: 드래그하여 원하는 길이의 지그재그 알킬 사슬을 한 번에 그립니다',
   atom: '원자 배치: 클릭/호버+키보드로 치환 (숨겨진 탄소에 C를 한 번 더 입력하면 C/CH₃ 표기 토글)',
   group: '작용기 배치: 원자를 클릭해 작용기 치환 (결합수에 따라 NH₂→NH, OH→O 등 자동 조정)',
-  ring: '고리 템플릿: 빈 공간 클릭(배치), 기존 결합 위 클릭(축합 고리), 기존 원자 위 클릭(꼭짓점 결합)',
+  ring: '고리/스캐폴드: 빈 공간 클릭(배치), 기존 결합 위 클릭(축합 고리), 기존 원자 위 클릭(꼭짓점 결합)',
   'charge-plus': '양전하(+): 원자를 클릭해 형식 전하 +1 증가 (암묵적 수소 자동 재계산)',
   'charge-minus': '음전하(−): 원자를 클릭해 형식 전하 −1 감소 (암묵적 수소 자동 재계산)',
+  arrow: '반응 화살표(→): 클릭 또는 드래그로 화살표 배치, 화살표 더블클릭으로 위/아래 반응 조건 입력',
+  plus: '반응 플러스(+): 클릭하여 반응물·생성물 사이에 + 기호 배치',
+  text: '텍스트 주석: 캔버스 클릭으로 노트 추가, 기존 텍스트 더블클릭으로 수정',
 };
 
 export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
@@ -103,6 +112,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   const [selectedGroup, setSelectedGroup] = useState<string>('COOH');
   const [selectedRing, setSelectedRing] = useState<RingTemplateId>('benzene');
   const [useCpkColors, setUseCpkColors] = useState(true);
+  const [showStereoLabels, setShowStereoLabels] = useState(true);
   const [viewport, setViewport] = useState<ViewportState>({ panX: 0, panY: 0, zoom: 1 });
   const [selectedAtomIds, setSelectedAtomIds] = useState<Set<string>>(new Set());
   const [selectedBondIds, setSelectedBondIds] = useState<Set<string>>(new Set());
@@ -114,6 +124,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
   const canvasAreaRef = useRef<HTMLDivElement | null>(null);
   const bridgeRef = useRef<ReturnType<typeof setupEmbedBridge> | null>(null);
+  const clipboardRef = useRef<{ atoms: Atom[]; bonds: Bond[]; pasteCount: number } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -129,17 +140,20 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     };
   }, [viewport]);
 
-  const commitGraph = useCallback((next: MoleculeGraph) => {
-    setHistory((prev) => {
-      const sliced = prev.slice(0, historyIdx + 1);
-      const updated = [...sliced, next];
-      if (updated.length > MAX_HISTORY) {
-        updated.shift();
-      }
-      setHistoryIdx(updated.length - 1);
-      return updated;
-    });
-  }, [historyIdx]);
+  const commitGraph = useCallback(
+    (next: MoleculeGraph) => {
+      setHistory((prev) => {
+        const sliced = prev.slice(0, historyIdx + 1);
+        const updated = [...sliced, next];
+        if (updated.length > MAX_HISTORY) {
+          updated.shift();
+        }
+        setHistoryIdx(updated.length - 1);
+        return updated;
+      });
+    },
+    [historyIdx]
+  );
 
   const fitToView = useCallback((targetGraph: MoleculeGraph) => {
     const rect = canvasAreaRef.current?.getBoundingClientRect();
@@ -174,7 +188,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
       const loaded = smilesToGraph(smi, name, { x: 420, y: 280 });
       commitGraph(loaded);
       setTimeout(() => fitToView(loaded), 10);
-      showToast(`SMILES 불러오기 완료 (${loaded.name ?? 'Molecule'})`);
+      showToast(`불러오기 완료 (${loaded.name ?? 'Molecule'})`);
     },
     [commitGraph, fitToView, showToast]
   );
@@ -202,28 +216,62 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     [commitGraph, fitToView, showToast]
   );
 
-  // Initial structure loading (prop or URL ?smiles=...)
+  // Initial structure loading (prop -> URL ?smiles= -> localStorage autosave)
   const initializedRef = useRef(false);
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
+
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const urlName = params?.get('name') ?? undefined;
     const startSmiles = initialSmiles ?? embedCfg.initialSmiles;
+
     try {
       if (initialMolfile) {
         const g = importMolOrSdf(initialMolfile, { x: 420, y: 280 });
         setHistory([g]);
         setHistoryIdx(0);
         setTimeout(() => fitToView(g), 30);
-      } else if (startSmiles) {
-        const g = smilesToGraph(startSmiles, undefined, { x: 420, y: 280 });
+        return;
+      }
+      if (startSmiles) {
+        const g = smilesToGraph(startSmiles, urlName, { x: 420, y: 280 });
         setHistory([g]);
         setHistoryIdx(0);
         setTimeout(() => fitToView(g), 30);
+        return;
+      }
+      // Restore standalone auto-saved draft from localStorage
+      if (!isEmbedded && typeof window !== 'undefined') {
+        const saved = window.localStorage.getItem(AUTOSAVE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved) as MoleculeGraph;
+          if (Array.isArray(parsed.atoms) && Array.isArray(parsed.bonds)) {
+            if (parsed.atoms.length > 0 || (parsed.annotations?.length ?? 0) > 0) {
+              setHistory([parsed]);
+              setHistoryIdx(0);
+              setTimeout(() => fitToView(parsed), 30);
+            }
+          }
+        }
       }
     } catch {
-      // Ignore malformed initial URL input
+      // Ignore malformed URL or storage state
     }
-  }, [initialSmiles, initialMolfile, embedCfg.initialSmiles, fitToView]);
+  }, [initialSmiles, initialMolfile, embedCfg.initialSmiles, isEmbedded, fitToView]);
+
+  // Debounced localStorage auto-save for standalone sessions
+  useEffect(() => {
+    if (isEmbedded || typeof window === 'undefined') return;
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(graph));
+      } catch {
+        // Ignore quota errors
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [graph, isEmbedded]);
 
   // Setup DockStudio / Streamlit / iframe bridge
   useEffect(() => {
@@ -261,7 +309,6 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     };
   }, [graph, properties]);
 
-  // Notify host / React parent on change
   useEffect(() => {
     onChange?.(exportPayload);
     bridgeRef.current?.emitChange(exportPayload);
@@ -271,6 +318,23 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     onExport?.(exportPayload);
     bridgeRef.current?.emitExport(exportPayload);
     showToast('DockStudio / 호스트 앱으로 구조를 전송했습니다.');
+  };
+
+  const handleShareLink = async () => {
+    if (!properties.smiles || typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('smiles', properties.smiles);
+    if (graph.name && graph.name !== 'Untitled') {
+      url.searchParams.set('name', graph.name);
+    } else {
+      url.searchParams.delete('name');
+    }
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      showToast('공유 링크를 클립보드에 복사했습니다!');
+    } catch {
+      showToast('링크 복사에 실패했습니다.');
+    }
   };
 
   const canUndo = historyIdx > 0;
@@ -284,7 +348,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     setHistoryIdx((idx) => Math.min(history.length - 1, idx + 1));
   }, [history.length]);
 
-  // Global tool & Undo/Redo keyboard shortcuts
+  // Global shortcuts: Undo/Redo, Copy/Paste (Ctrl+C / Ctrl+V), and Tool hotkeys
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -301,6 +365,43 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         redo();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        if (graph.atoms.length === 0) return;
+        const targetAtomSet =
+          selectedAtomIds.size > 0 ? selectedAtomIds : new Set(graph.atoms.map((a) => a.id));
+        const copiedAtoms = graph.atoms.filter((a) => targetAtomSet.has(a.id));
+        const copiedBonds = graph.bonds.filter(
+          (b) => targetAtomSet.has(b.from) && targetAtomSet.has(b.to)
+        );
+        if (copiedAtoms.length > 0) {
+          e.preventDefault();
+          clipboardRef.current = { atoms: copiedAtoms, bonds: copiedBonds, pasteCount: 0 };
+          showToast(`${copiedAtoms.length}개 원자 복사됨 (Ctrl+V로 붙여넣기)`);
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        const clip = clipboardRef.current;
+        if (clip && clip.atoms.length > 0) {
+          e.preventDefault();
+          clip.pasteCount += 1;
+          const offset = { x: 30 * clip.pasteCount, y: 30 * clip.pasteCount };
+          const { graph: nextGraph, pastedAtomIds, pastedBondIds } = cloneSelection(
+            graph,
+            clip.atoms,
+            clip.bonds,
+            offset
+          );
+          commitGraph(nextGraph);
+          setSelectedAtomIds(pastedAtomIds);
+          setSelectedBondIds(pastedBondIds);
+          setActiveTool('select');
+          showToast('구조를 붙여넣었습니다.');
+        }
         return;
       }
 
@@ -335,9 +436,8 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo]);
+  }, [undo, redo, graph, selectedAtomIds, commitGraph, showToast]);
 
-  // Prune selection whenever graph changes (e.g. Undo/Clear/Delete)
   useEffect(() => {
     const validAtoms = new Set(graph.atoms.map((a) => a.id));
     const validBonds = new Set(graph.bonds.map((b) => b.id));
@@ -358,14 +458,17 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     setSelectedBondIds(bonds);
   }, []);
 
+  const getTransformTargetIds = () =>
+    selectedAtomIds.size >= 2 ? selectedAtomIds : new Set(graph.atoms.map((a) => a.id));
+
   const handleRotateDegrees = (deg: number) => {
     if (graph.atoms.length < 2) return;
-    const targetIds =
-      selectedAtomIds.size >= 2
-        ? selectedAtomIds
-        : new Set(graph.atoms.map((a) => a.id));
-    const rad = (deg * Math.PI) / 180;
-    commitGraph(rotateAtoms(graph, targetIds, rad));
+    commitGraph(rotateAtoms(graph, getTransformTargetIds(), (deg * Math.PI) / 180));
+  };
+
+  const handleFlip = (axis: 'horizontal' | 'vertical') => {
+    if (graph.atoms.length < 2) return;
+    commitGraph(flipAtoms(graph, getTransformTargetIds(), axis));
   };
 
   const handleClean2D = () => {
@@ -387,8 +490,8 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   };
 
   const handleClear = () => {
-    if (graph.atoms.length === 0) return;
-    commitGraph({ atoms: [], bonds: [], name: 'Untitled' });
+    if (graph.atoms.length === 0 && (graph.annotations?.length ?? 0) === 0) return;
+    commitGraph({ atoms: [], bonds: [], annotations: [], name: 'Untitled' });
     setSelectedAtomIds(new Set());
     setSelectedBondIds(new Set());
     setViewport({ panX: 0, panY: 0, zoom: 1 });
@@ -396,6 +499,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
   const hasSuperatoms = useMemo(() => graph.atoms.some((a) => Boolean(a.superatom)), [graph.atoms]);
   const hasRotatableSelection = selectedAtomIds.size >= 2;
+  const hasAnyContent = graph.atoms.length > 0 || (graph.annotations?.length ?? 0) > 0;
 
   return (
     <div className={`chemsketch-root ${isEmbedded ? 'is-embedded' : ''}`}>
@@ -432,26 +536,42 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             </button>
           </div>
 
-          <div className="btn-group" title={hasRotatableSelection ? '선택 영역 회전' : '전체 구조 회전'}>
+          <div className="btn-group" title={hasRotatableSelection ? '선택 영역 회전/반전' : '전체 구조 회전/반전'}>
             <button
               type="button"
               className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
               onClick={() => handleRotateDegrees(-30)}
               disabled={graph.atoms.length < 2}
-              title={hasRotatableSelection ? '선택 영역 반시계 30° 회전' : '전체 구조 반시계 30° 회전'}
+              title={hasRotatableSelection ? '선택 영역 반시계 30° 회전' : '전체 반시계 30° 회전'}
             >
               <RotateCcw size={14} />
-              <span>30°</span>
             </button>
             <button
               type="button"
               className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
               onClick={() => handleRotateDegrees(30)}
               disabled={graph.atoms.length < 2}
-              title={hasRotatableSelection ? '선택 영역 시계 30° 회전' : '전체 구조 시계 30° 회전'}
+              title={hasRotatableSelection ? '선택 영역 시계 30° 회전' : '전체 시계 30° 회전'}
             >
               <RotateCw size={14} />
-              <span>30°</span>
+            </button>
+            <button
+              type="button"
+              className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
+              onClick={() => handleFlip('horizontal')}
+              disabled={graph.atoms.length < 2}
+              title="좌우 반전 (Wedge↔Dash 입체 자동 보정)"
+            >
+              <FlipHorizontal2 size={14} />
+            </button>
+            <button
+              type="button"
+              className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
+              onClick={() => handleFlip('vertical')}
+              disabled={graph.atoms.length < 2}
+              title="상하 반전 (Wedge↔Dash 입체 자동 보정)"
+            >
+              <FlipVertical2 size={14} />
             </button>
           </div>
 
@@ -503,6 +623,15 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             <Palette size={14} />
             <span>{useCpkColors ? 'CPK' : '흑백'}</span>
           </button>
+
+          <button
+            type="button"
+            className={`tool-chip ${showStereoLabels ? 'active-soft' : ''}`}
+            onClick={() => setShowStereoLabels((v) => !v)}
+            title="IUPAC CIP 입체 표기 (R)/(S) 및 (E)/(Z) 표시 토글"
+          >
+            <span style={{ fontStyle: 'italic', fontWeight: 700 }}>R/S</span>
+          </button>
         </div>
 
         <div className="topbar-right">
@@ -512,7 +641,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
               className="tool-chip"
               onClick={() => setShowExamples((v) => !v)}
             >
-              <span>예시 분자 ▾</span>
+              <span>예시 ▾</span>
             </button>
             {showExamples && (
               <div className="dropdown-menu" onMouseLeave={() => setShowExamples(false)}>
@@ -536,9 +665,19 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             )}
           </div>
 
-          <button type="button" className="tool-chip" onClick={() => setShowImport(true)}>
+          <button type="button" className="tool-chip" onClick={() => setShowImport(true)} title="이름/CAS 검색, SMILES, MOL/SDF 불러오기">
             <Upload size={14} />
             <span>불러오기</span>
+          </button>
+
+          <button
+            type="button"
+            className="tool-chip"
+            onClick={handleShareLink}
+            disabled={!properties.smiles}
+            title="현재 구조 공유 링크 복사"
+          >
+            <Share2 size={14} />
           </button>
 
           <button type="button" className="tool-chip primary-chip" onClick={() => setShowExport(true)}>
@@ -563,7 +702,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             type="button"
             className="tool-chip danger-chip"
             onClick={handleClear}
-            disabled={graph.atoms.length === 0}
+            disabled={!hasAnyContent}
             title="캔버스 비우기"
           >
             <Trash2 size={14} />
@@ -582,7 +721,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
                 type="button"
                 className={`pal-btn ${activeTool === 'select' ? 'active' : ''}`}
                 onClick={() => setActiveTool('select')}
-                title="선택 / 이동 (V)"
+                title="선택 / 이동 / 회전 (V)"
               >
                 <MousePointer2 size={16} />
               </button>
@@ -590,7 +729,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
                 type="button"
                 className={`pal-btn ${activeTool === 'erase' ? 'active' : ''}`}
                 onClick={() => setActiveTool('erase')}
-                title="지우개 (E)"
+                title="지우개 (E / 우클릭 토글)"
               >
                 <Eraser size={16} />
               </button>
@@ -676,7 +815,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           <div className="tool-section">
             <div className="tool-section-label">고리</div>
             <div className="tool-grid-2">
-              {RING_LIST.map((rid) => {
+              {CORE_RING_LIST.map((rid) => {
                 const info = RING_TEMPLATES[rid];
                 const active = activeTool === 'ring' && selectedRing === rid;
                 return (
@@ -696,6 +835,36 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
               })}
             </div>
           </div>
+
+          <div className="tool-section">
+            <div className="tool-section-label">반응</div>
+            <div className="tool-grid-2">
+              <button
+                type="button"
+                className={`pal-btn ${activeTool === 'arrow' ? 'active' : ''}`}
+                onClick={() => setActiveTool('arrow')}
+                title="반응 화살표 (→) — 더블클릭으로 조건 입력"
+              >
+                <ArrowRight size={16} />
+              </button>
+              <button
+                type="button"
+                className={`pal-btn ${activeTool === 'plus' ? 'active' : ''}`}
+                onClick={() => setActiveTool('plus')}
+                title="반응 플러스 (+)"
+              >
+                <span style={{ fontWeight: 700, fontSize: 16 }}>+</span>
+              </button>
+              <button
+                type="button"
+                className={`pal-btn ${activeTool === 'text' ? 'active' : ''}`}
+                onClick={() => setActiveTool('text')}
+                title="텍스트 주석 (Text Note)"
+              >
+                <Type size={15} />
+              </button>
+            </div>
+          </div>
         </aside>
 
         {/* Center Interactive Drawing Canvas */}
@@ -707,6 +876,8 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             selectedGroup={selectedGroup}
             selectedRing={selectedRing}
             useCpkColors={useCpkColors}
+            showStereoLabels={showStereoLabels}
+            stereoLabels={properties.stereo}
             valenceWarnings={properties.valenceWarnings}
             viewport={viewport}
             selectedAtomIds={selectedAtomIds}
@@ -718,17 +889,18 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           />
           <div className="status-bar">
             <span>{TOOL_HINTS[activeTool]}</span>
-            <span className="status-right">우클릭: 지우개↔단일결합 · Space+드래그: 이동 · 휠: 확대/축소</span>
+            <span className="status-right">우클릭: 지우개↔단일결합 · Ctrl+C/V: 복사·붙여넣기 · 자동 저장됨</span>
           </div>
           {toast && <div className="toast-pill">{toast}</div>}
         </main>
 
-        {/* Right Inspector & Atom/Group Palettes */}
+        {/* Right Inspector & Palettes */}
         <PropertiesPanel
           properties={properties}
           activeTool={activeTool}
           selectedElement={selectedElement}
           selectedGroup={selectedGroup}
+          selectedRing={selectedRing}
           hasSuperatoms={hasSuperatoms}
           onSelectElement={(el) => {
             setSelectedElement(el);
@@ -737,6 +909,10 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           onSelectGroup={(grpId) => {
             setSelectedGroup(grpId);
             setActiveTool('group');
+          }}
+          onSelectScaffold={(ringId) => {
+            setSelectedRing(ringId);
+            setActiveTool('ring');
           }}
           onExpandAllGroups={handleExpandAllGroups}
         />
@@ -756,6 +932,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           graph={graph}
           payload={exportPayload}
           useCpkColors={useCpkColors}
+          stereoLabels={showStereoLabels ? properties.stereo : undefined}
           isEmbedded={isEmbedded}
           onSendToHost={handleSendToHost}
           onClose={() => setShowExport(false)}

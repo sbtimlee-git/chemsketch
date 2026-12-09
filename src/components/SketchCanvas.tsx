@@ -8,6 +8,7 @@ import {
   computeRingPlacement,
   dist,
   findBondRingCentroids,
+  findNearestAnnotation,
   findNearestAtom,
   findNearestBond,
   getLinearExtensionAngle,
@@ -17,28 +18,35 @@ import {
   snapAngle,
 } from '../core/geometry';
 import {
+  addAnnotation,
   addIsolatedAtom,
   addOrUpdateBond,
   adjustAtomCharge,
   applyChainPoints,
   applyRingPreview,
   cycleOrSetBond,
+  deleteAnnotation,
   deleteAtomsAndBonds,
   eraseAtomSmart,
   expandSingleSuperatom,
   getSelectionCentroid,
+  nextId,
   rotateAtoms,
   setAtomElement,
   setAtomSuperatom,
+  translateAnnotation,
   translateAtoms,
+  updateAnnotation,
 } from '../core/graphOps';
 import { computeBondPrimitives, getAtomRenderLabel, RenderAtomLabel } from '../core/svgExport';
 import {
   BondOrder,
   BondStereo,
+  CanvasAnnotation,
   MoleculeGraph,
   Point,
   RingTemplateId,
+  StereoLabels,
   ToolType,
   ValenceWarning,
 } from '../core/types';
@@ -56,6 +64,8 @@ interface SketchCanvasProps {
   selectedGroup: string;
   selectedRing: RingTemplateId;
   useCpkColors: boolean;
+  showStereoLabels: boolean;
+  stereoLabels: StereoLabels;
   valenceWarnings: ValenceWarning[];
   viewport: ViewportState;
   selectedAtomIds: Set<string>;
@@ -81,10 +91,23 @@ interface ChainDragState {
   points: Point[];
 }
 
+interface ArrowDragState {
+  start: Point;
+  end: Point;
+  hasDragged: boolean;
+}
+
 interface MoveDragState {
   startWorld: Point;
   baseGraph: MoleculeGraph;
   movingAtomIds: Set<string>;
+  moved: boolean;
+}
+
+interface MoveAnnState {
+  annId: string;
+  startWorld: Point;
+  baseGraph: MoleculeGraph;
   moved: boolean;
 }
 
@@ -107,6 +130,14 @@ interface PanDragState {
   startClientY: number;
   startPanX: number;
   startPanY: number;
+}
+
+interface AnnotationEditorState {
+  mode: 'new-text' | 'edit-text' | 'edit-arrow';
+  annId?: string;
+  worldPos: Point;
+  text: string;
+  textBelow: string;
 }
 
 const KEY_TO_ELEMENT: Record<string, string> = {
@@ -157,6 +188,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   selectedGroup,
   selectedRing,
   useCpkColors,
+  showStereoLabels,
+  stereoLabels,
   valenceWarnings,
   viewport,
   selectedAtomIds,
@@ -170,17 +203,22 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
   const [hoveredAtomId, setHoveredAtomId] = useState<string | null>(null);
   const [hoveredBondId, setHoveredBondId] = useState<string | null>(null);
+  const [hoveredAnnId, setHoveredAnnId] = useState<string | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
 
   const [bondDrag, setBondDrag] = useState<BondDragState | null>(null);
   const [chainDrag, setChainDrag] = useState<ChainDragState | null>(null);
+  const [arrowDrag, setArrowDrag] = useState<ArrowDragState | null>(null);
   const [moveDrag, setMoveDrag] = useState<MoveDragState | null>(null);
+  const [moveAnn, setMoveAnn] = useState<MoveAnnState | null>(null);
   const [rotateDrag, setRotateDrag] = useState<RotateDragState | null>(null);
   const [liveGraphOverride, setLiveGraphOverride] = useState<MoleculeGraph | null>(null);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [panDrag, setPanDrag] = useState<PanDragState | null>(null);
+  const [annEditor, setAnnEditor] = useState<AnnotationEditorState | null>(null);
 
   const displayGraph = liveGraphOverride ?? graph;
+  const annotations = displayGraph.annotations ?? [];
 
   const warningAtomSet = useMemo(
     () => new Set(valenceWarnings.map((w) => w.atomId)),
@@ -202,7 +240,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
   const ringCentroids = useMemo(() => findBondRingCentroids(displayGraph), [displayGraph]);
 
-  // Bounding box and rotate handle position when >= 2 atoms are selected
   const selectionBox = useMemo(() => {
     if (selectedAtomIds.size < 2) return null;
     let minX = Infinity;
@@ -229,7 +266,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     return { x, y, width, height, handleX, handleY };
   }, [displayGraph.atoms, selectedAtomIds]);
 
-  // Live ghost preview for Ring tool
   const ringPreview: RingPreview | null = useMemo(() => {
     if (activeTool !== 'ring' || !cursorWorld || panDrag) return null;
     return computeRingPlacement(selectedRing, cursorWorld, displayGraph);
@@ -244,7 +280,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     };
   };
 
-  // Keyboard shortcuts for hovering atom substitution, Delete/Backspace, Ctrl+A, and Space panning
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -287,6 +322,10 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           e.preventDefault();
           onCommitGraph(deleteAtomsAndBonds(graph, new Set(), new Set([hoveredBondId])));
           setHoveredBondId(null);
+        } else if (hoveredAnnId) {
+          e.preventDefault();
+          onCommitGraph(deleteAnnotation(graph, hoveredAnnId));
+          setHoveredAnnId(null);
         }
         return;
       }
@@ -295,13 +334,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         onSelectionChange(new Set(), new Set());
         setBondDrag(null);
         setChainDrag(null);
+        setArrowDrag(null);
         setMarquee(null);
         setRotateDrag(null);
+        setMoveAnn(null);
+        setAnnEditor(null);
         setLiveGraphOverride(null);
         return;
       }
 
-      // Hover + element key instant substitution (classic ChemDraw feature!)
       if (!e.ctrlKey && !e.metaKey && !e.altKey && hoveredAtomId) {
         const mappedEl = KEY_TO_ELEMENT[e.key.toLowerCase()];
         if (mappedEl) {
@@ -327,6 +368,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     graph,
     hoveredAtomId,
     hoveredBondId,
+    hoveredAnnId,
     selectedAtomIds,
     selectedBondIds,
     onCommitGraph,
@@ -339,22 +381,29 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     if (atom) {
       setHoveredAtomId(atom.id);
       setHoveredBondId(null);
-    } else {
-      setHoveredAtomId(null);
-      const bond = findNearestBond(worldPt, displayGraph, BOND_HIT_DISTANCE);
-      setHoveredBondId(bond?.id ?? null);
+      setHoveredAnnId(null);
+      return;
     }
+    setHoveredAtomId(null);
+    const bond = findNearestBond(worldPt, displayGraph, BOND_HIT_DISTANCE);
+    if (bond) {
+      setHoveredBondId(bond.id);
+      setHoveredAnnId(null);
+      return;
+    }
+    setHoveredBondId(null);
+    const ann = findNearestAnnotation(worldPt, displayGraph.annotations);
+    setHoveredAnnId(ann?.id ?? null);
   };
 
-  /**
-   * Right-click inside canvas toggles Eraser <-> Single Bond drawing cleanly.
-   */
   const handleContextMenu = (e: React.MouseEvent<SVGSVGElement>) => {
     e.preventDefault();
     setBondDrag(null);
     setChainDrag(null);
+    setArrowDrag(null);
     setMarquee(null);
     setRotateDrag(null);
+    setMoveAnn(null);
     setLiveGraphOverride(null);
     onToolChange(activeTool === 'erase' ? 'bond-single' : 'erase');
   };
@@ -378,12 +427,11 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    // Ignore right-click here; handled by onContextMenu toggle
     if (e.button === 2) return;
+    if (annEditor) return;
 
     (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
 
-    // Middle mouse button or Space+click => Pan
     if (e.button === 1 || (e.button === 0 && spacePressed)) {
       setPanDrag({
         startClientX: e.clientX,
@@ -399,15 +447,44 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     const worldPt = clientToWorld(e.clientX, e.clientY);
     const hitAtom = findNearestAtom(worldPt, displayGraph.atoms, ATOM_HIT_RADIUS);
     const hitBond = hitAtom ? null : findNearestBond(worldPt, displayGraph, BOND_HIT_DISTANCE);
+    const hitAnn = hitAtom || hitBond ? null : findNearestAnnotation(worldPt, displayGraph.annotations);
 
-    // 1. Ring tool: instant placement from ghost preview
+    // Reaction & Annotation tools
+    if (activeTool === 'arrow') {
+      setArrowDrag({ start: worldPt, end: worldPt, hasDragged: false });
+      return;
+    }
+
+    if (activeTool === 'plus') {
+      onCommitGraph(
+        addAnnotation(displayGraph, {
+          id: nextId('n'),
+          type: 'plus',
+          x: worldPt.x,
+          y: worldPt.y,
+        })
+      );
+      return;
+    }
+
+    if (activeTool === 'text') {
+      setAnnEditor({
+        mode: 'new-text',
+        worldPos: worldPt,
+        text: '',
+        textBelow: '',
+      });
+      return;
+    }
+
+    // Ring / Scaffold tool
     if (activeTool === 'ring') {
       const preview = computeRingPlacement(selectedRing, worldPt, displayGraph);
       onCommitGraph(applyRingPreview(displayGraph, preview));
       return;
     }
 
-    // 2. Atom tool
+    // Atom tool
     if (activeTool === 'atom') {
       if (hitAtom) {
         onCommitGraph(setAtomElement(displayGraph, hitAtom.id, selectedElement));
@@ -417,7 +494,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    // 3. Functional group (superatom) tool
+    // Functional group tool
     if (activeTool === 'group') {
       if (hitAtom) {
         onCommitGraph(setAtomSuperatom(displayGraph, hitAtom.id, selectedGroup));
@@ -427,7 +504,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    // 4. Charge tools
+    // Charge tools
     if (activeTool === 'charge-plus' || activeTool === 'charge-minus') {
       if (hitAtom) {
         onCommitGraph(adjustAtomCharge(displayGraph, hitAtom.id, activeTool === 'charge-plus' ? 1 : -1));
@@ -435,17 +512,19 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    // 5. Eraser tool (preserves carbon chain when erasing labeled elements/functional groups)
+    // Eraser tool
     if (activeTool === 'erase') {
       if (hitAtom) {
         onCommitGraph(eraseAtomSmart(displayGraph, hitAtom.id));
       } else if (hitBond) {
         onCommitGraph(deleteAtomsAndBonds(displayGraph, new Set(), new Set([hitBond.id])));
+      } else if (hitAnn) {
+        onCommitGraph(deleteAnnotation(displayGraph, hitAnn.id));
       }
       return;
     }
 
-    // 6. Bond tools
+    // Bond tools
     if (isBondTool(activeTool)) {
       if (hitAtom) {
         setBondDrag({
@@ -471,7 +550,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    // 7. Zig-zag Carbon Chain tool
+    // Chain tool
     if (activeTool === 'chain') {
       const startPt = hitAtom ? { x: hitAtom.x, y: hitAtom.y } : worldPt;
       setChainDrag({
@@ -482,7 +561,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    // 8. Select / Move tool
+    // Select / Move tool
     if (activeTool === 'select') {
       if (hitAtom) {
         let nextSel = new Set(selectedAtomIds);
@@ -511,6 +590,14 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           movingAtomIds: nextAtoms,
           moved: false,
         });
+      } else if (hitAnn) {
+        onSelectionChange(new Set(), new Set());
+        setMoveAnn({
+          annId: hitAnn.id,
+          startWorld: worldPt,
+          baseGraph: displayGraph,
+          moved: false,
+        });
       } else {
         if (!e.shiftKey) {
           onSelectionChange(new Set(), new Set());
@@ -533,6 +620,33 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     const worldPt = clientToWorld(e.clientX, e.clientY);
     setCursorWorld(worldPt);
 
+    if (arrowDrag) {
+      const d = dist(arrowDrag.start, worldPt);
+      if (d >= 12) {
+        const rawAng = Math.atan2(worldPt.y - arrowDrag.start.y, worldPt.x - arrowDrag.start.x);
+        const ang = e.shiftKey ? rawAng : snapAngle(rawAng, 15);
+        setArrowDrag({
+          ...arrowDrag,
+          hasDragged: true,
+          end: {
+            x: arrowDrag.start.x + Math.cos(ang) * d,
+            y: arrowDrag.start.y + Math.sin(ang) * d,
+          },
+        });
+      }
+      return;
+    }
+
+    if (moveAnn) {
+      const dx = worldPt.x - moveAnn.startWorld.x;
+      const dy = worldPt.y - moveAnn.startWorld.y;
+      if (Math.hypot(dx, dy) > 2 || moveAnn.moved) {
+        setLiveGraphOverride(translateAnnotation(moveAnn.baseGraph, moveAnn.annId, dx, dy));
+        if (!moveAnn.moved) setMoveAnn({ ...moveAnn, moved: true });
+      }
+      return;
+    }
+
     if (rotateDrag) {
       const curAngle = Math.atan2(
         worldPt.y - rotateDrag.pivot.y,
@@ -543,10 +657,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       while (deltaRad < -Math.PI) deltaRad += Math.PI * 2;
 
       if (e.shiftKey) {
-        // Strict 15° snap when Shift is held
         deltaRad = snapAngle(deltaRad, 15);
       } else {
-        // Gentle magnetic snap to common chemical angles (0, ±30, ±45, ±60, ±90, ...)
         const deg = (deltaRad * 180) / Math.PI;
         for (const targetDeg of SOFT_SNAP_DEGREES) {
           if (Math.abs(deg - targetDeg) <= 2.5) {
@@ -583,7 +695,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           );
           let angle = e.shiftKey ? rawAngle : snapAngle(rawAngle, 15);
 
-          // Magnetically snap triple bond (or single bond extending a triple bond) to exact 180° straight line
           if (!e.shiftKey && bondDrag.originAtomId) {
             const linAngle = getLinearExtensionAngle(bondDrag.originAtomId, displayGraph, order);
             if (linAngle !== null) {
@@ -643,6 +754,33 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
+    if (arrowDrag) {
+      const end = arrowDrag.hasDragged
+        ? arrowDrag.end
+        : { x: arrowDrag.start.x + 76, y: arrowDrag.start.y };
+      onCommitGraph(
+        addAnnotation(displayGraph, {
+          id: nextId('n'),
+          type: 'arrow',
+          x1: arrowDrag.start.x,
+          y1: arrowDrag.start.y,
+          x2: end.x,
+          y2: end.y,
+        })
+      );
+      setArrowDrag(null);
+      return;
+    }
+
+    if (moveAnn) {
+      if (moveAnn.moved && liveGraphOverride) {
+        onCommitGraph(liveGraphOverride);
+      }
+      setLiveGraphOverride(null);
+      setMoveAnn(null);
+      return;
+    }
+
     if (rotateDrag) {
       if (rotateDrag.moved && liveGraphOverride) {
         onCommitGraph(liveGraphOverride);
@@ -676,7 +814,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             : 'dash';
         onCommitGraph(cycleOrSetBond(displayGraph, bondDrag.clickedBondId, mode));
       } else if (bondDrag.originAtomId) {
-        // Smart ChemDraw sprout on click (180° linear for triple bonds!)
         const ang = computeOptimalSproutAngle(bondDrag.originAtomId, displayGraph, order);
         const target = {
           x: bondDrag.originPoint.x + Math.cos(ang) * BOND_LENGTH,
@@ -698,7 +835,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           )
         );
       } else {
-        // Click empty space => place standard angled bond (-30 deg)
         const ang = -Math.PI / 6;
         const target = {
           x: bondDrag.originPoint.x + Math.cos(ang) * BOND_LENGTH,
@@ -764,6 +900,25 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     const hitAtom = findNearestAtom(worldPt, displayGraph.atoms, ATOM_HIT_RADIUS);
     if (hitAtom?.superatom) {
       onCommitGraph(expandSingleSuperatom(displayGraph, hitAtom.id));
+      return;
+    }
+    const hitAnn = findNearestAnnotation(worldPt, displayGraph.annotations);
+    if (hitAnn?.type === 'text') {
+      setAnnEditor({
+        mode: 'edit-text',
+        annId: hitAnn.id,
+        worldPos: { x: hitAnn.x, y: hitAnn.y },
+        text: hitAnn.text,
+        textBelow: '',
+      });
+    } else if (hitAnn?.type === 'arrow') {
+      setAnnEditor({
+        mode: 'edit-arrow',
+        annId: hitAnn.id,
+        worldPos: { x: (hitAnn.x1 + hitAnn.x2) / 2, y: (hitAnn.y1 + hitAnn.y2) / 2 },
+        text: hitAnn.labelAbove ?? '',
+        textBelow: hitAnn.labelBelow ?? '',
+      });
     }
   };
 
@@ -784,6 +939,49 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     });
   };
 
+  const handleAnnEditorSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!annEditor) return;
+    if (annEditor.mode === 'new-text') {
+      const trimmed = annEditor.text.trim();
+      if (trimmed) {
+        onCommitGraph(
+          addAnnotation(displayGraph, {
+            id: nextId('n'),
+            type: 'text',
+            x: annEditor.worldPos.x,
+            y: annEditor.worldPos.y,
+            text: trimmed,
+          })
+        );
+      }
+    } else if (annEditor.mode === 'edit-text' && annEditor.annId) {
+      const trimmed = annEditor.text.trim();
+      if (!trimmed) {
+        onCommitGraph(deleteAnnotation(displayGraph, annEditor.annId));
+      } else {
+        onCommitGraph(
+          updateAnnotation(displayGraph, annEditor.annId, (a) =>
+            a.type === 'text' ? { ...a, text: trimmed } : a
+          )
+        );
+      }
+    } else if (annEditor.mode === 'edit-arrow' && annEditor.annId) {
+      onCommitGraph(
+        updateAnnotation(displayGraph, annEditor.annId, (a) =>
+          a.type === 'arrow'
+            ? {
+                ...a,
+                labelAbove: annEditor.text.trim() || undefined,
+                labelBelow: annEditor.textBelow.trim() || undefined,
+              }
+            : a
+        )
+      );
+    }
+    setAnnEditor(null);
+  };
+
   const cursorClass =
     panDrag || spacePressed || rotateDrag
       ? 'cursor-grab'
@@ -791,9 +989,124 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       ? 'cursor-eraser'
       : activeTool === 'select'
       ? 'cursor-default'
+      : activeTool === 'text'
+      ? 'cursor-text'
       : 'cursor-crosshair';
 
   const rotateAngleDeg = rotateDrag ? Math.round((rotateDrag.currentDeltaRad * 180) / Math.PI) : 0;
+
+  const renderAnnotation = (ann: CanvasAnnotation) => {
+    const isHov = hoveredAnnId === ann.id;
+    const hColor = activeTool === 'erase' ? '#ef4444' : '#2563eb';
+    if (ann.type === 'plus') {
+      return (
+        <g key={ann.id}>
+          {isHov && <circle cx={ann.x} cy={ann.y} r={14} fill={hColor} opacity={0.16} />}
+          <line x1={ann.x - 8} y1={ann.y} x2={ann.x + 8} y2={ann.y} stroke="#0f172a" strokeWidth={2.2} strokeLinecap="round" />
+          <line x1={ann.x} y1={ann.y - 8} x2={ann.x} y2={ann.y + 8} stroke="#0f172a" strokeWidth={2.2} strokeLinecap="round" />
+        </g>
+      );
+    }
+    if (ann.type === 'text') {
+      const estW = Math.max(28, ann.text.length * 8.4 + 10);
+      return (
+        <g key={ann.id}>
+          {isHov && (
+            <rect
+              x={ann.x - estW / 2 - 4}
+              y={ann.y - 12}
+              width={estW + 8}
+              height={24}
+              rx={6}
+              fill={hColor}
+              fillOpacity={0.14}
+              stroke={hColor}
+              strokeWidth={1}
+            />
+          )}
+          <text
+            x={ann.x}
+            y={ann.y + 5}
+            textAnchor="middle"
+            fontFamily="Inter, system-ui, sans-serif"
+            fontSize="13.5"
+            fontWeight="600"
+            fill="#1e293b"
+            style={{ userSelect: 'none' }}
+          >
+            {ann.text}
+          </text>
+        </g>
+      );
+    }
+    // Reaction arrow
+    const dx = ann.x2 - ann.x1;
+    const dy = ann.y2 - ann.y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len;
+    const uy = dy / len;
+    const nx = -uy;
+    const ny = ux;
+    const baseX = ann.x2 - ux * 10;
+    const baseY = ann.y2 - uy * 10;
+    const poly = `${ann.x2},${ann.y2} ${baseX + nx * 4.5},${baseY + ny * 4.5} ${baseX - nx * 4.5},${baseY - ny * 4.5}`;
+    const midX = (ann.x1 + ann.x2) / 2;
+    const midY = (ann.y1 + ann.y2) / 2;
+    return (
+      <g key={ann.id}>
+        {isHov && (
+          <line
+            x1={ann.x1}
+            y1={ann.y1}
+            x2={ann.x2}
+            y2={ann.y2}
+            stroke={hColor}
+            strokeWidth={12}
+            strokeLinecap="round"
+            opacity={0.16}
+          />
+        )}
+        <line
+          x1={ann.x1}
+          y1={ann.y1}
+          x2={ann.x2 - ux * 6}
+          y2={ann.y2 - uy * 6}
+          stroke="#0f172a"
+          strokeWidth={2}
+          strokeLinecap="round"
+        />
+        <polygon points={poly} fill="#0f172a" />
+        {ann.labelAbove && (
+          <text
+            x={midX}
+            y={midY - 8}
+            textAnchor="middle"
+            fontFamily="Inter, system-ui, sans-serif"
+            fontSize="11.5"
+            fontWeight="600"
+            fill="#334155"
+            style={{ userSelect: 'none' }}
+          >
+            {ann.labelAbove}
+          </text>
+        )}
+        {ann.labelBelow && (
+          <text
+            x={midX}
+            y={midY + 17}
+            textAnchor="middle"
+            fontFamily="Inter, system-ui, sans-serif"
+            fontSize="11.5"
+            fontWeight="600"
+            fill="#334155"
+            style={{ userSelect: 'none' }}
+          >
+            {ann.labelBelow}
+          </text>
+        )}
+      </g>
+    );
+  };
 
   return (
     <div className="canvas-wrapper">
@@ -808,11 +1121,11 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           setCursorWorld(null);
           setHoveredAtomId(null);
           setHoveredBondId(null);
+          setHoveredAnnId(null);
         }}
         onDoubleClick={handleDoubleClick}
         onWheel={handleWheel}
       >
-        {/* Subtle scientific dot grid */}
         <defs>
           <pattern
             id="chem-dot-grid"
@@ -872,7 +1185,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             );
           })}
 
-          {/* 2. Render Atoms (Pill/Circle Masks, Valence Warnings, Highlights, and Crisp Labels) */}
+          {/* 2. Render Atoms */}
           {displayGraph.atoms.map((atom) => {
             const lbl = atomLabels.get(atom.id)!;
             const isHovered = hoveredAtomId === atom.id;
@@ -884,7 +1197,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
             return (
               <g key={atom.id}>
-                {/* White label backing drawn FIRST so halos/warnings are never sliced by opaque text masks */}
                 {lbl.visible && (
                   <rect
                     x={atom.x - lbl.width / 2}
@@ -896,7 +1208,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                   />
                 )}
 
-                {/* Valence warning: clean pill for labeled atoms, compact circle for hidden skeletal carbons */}
                 {hasWarning &&
                   (lbl.visible ? (
                     <rect
@@ -922,7 +1233,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                     />
                   ))}
 
-                {/* Hover / Selection highlight: matching pill for labeled atoms, circle for skeletal vertices */}
                 {(isHovered || isSelected) &&
                   (lbl.visible ? (
                     <rect
@@ -948,7 +1258,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                     />
                   ))}
 
-                {/* Crisp atom / functional group label always rendered ON TOP */}
                 {lbl.visible && (
                   <text
                     x={atom.x}
@@ -972,7 +1281,72 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             );
           })}
 
-          {/* 3. Selection Bounding Box & Direct Rotate Handle */}
+          {/* 3. Render IUPAC CIP Stereo Badges: (R)/(S) and (E)/(Z) */}
+          {showStereoLabels && (
+            <g style={{ pointerEvents: 'none', userSelect: 'none' }}>
+              {Object.entries(stereoLabels.atomStereo).map(([aid, tag]) => {
+                const a = atomMap.get(aid);
+                if (!a) return null;
+                return (
+                  <text
+                    key={`rs_${aid}`}
+                    x={a.x + 11}
+                    y={a.y - 8}
+                    fontFamily="Inter, system-ui, sans-serif"
+                    fontSize="10.5"
+                    fontStyle="italic"
+                    fontWeight="700"
+                    fill="#4f46e5"
+                  >
+                    ({tag})
+                  </text>
+                );
+              })}
+              {Object.entries(stereoLabels.bondStereo).map(([bid, tag]) => {
+                const b = displayGraph.bonds.find((x) => x.id === bid);
+                if (!b) return null;
+                const a1 = atomMap.get(b.from);
+                const a2 = atomMap.get(b.to);
+                if (!a1 || !a2) return null;
+                return (
+                  <text
+                    key={`ez_${bid}`}
+                    x={(a1.x + a2.x) / 2}
+                    y={(a1.y + a2.y) / 2 - 9}
+                    textAnchor="middle"
+                    fontFamily="Inter, system-ui, sans-serif"
+                    fontSize="10.5"
+                    fontStyle="italic"
+                    fontWeight="700"
+                    fill="#0d9488"
+                  >
+                    ({tag})
+                  </text>
+                );
+              })}
+            </g>
+          )}
+
+          {/* 4. Render Reaction Arrows, Plus Signs, and Text Notes */}
+          {annotations.map(renderAnnotation)}
+
+          {/* Ghost Preview: Reaction Arrow Drag */}
+          {arrowDrag && arrowDrag.hasDragged && (
+            <g opacity={0.75} style={{ pointerEvents: 'none' }}>
+              <line
+                x1={arrowDrag.start.x}
+                y1={arrowDrag.start.y}
+                x2={arrowDrag.end.x}
+                y2={arrowDrag.end.y}
+                stroke="#2563eb"
+                strokeWidth={2}
+                strokeDasharray="5 3"
+              />
+              <circle cx={arrowDrag.end.x} cy={arrowDrag.end.y} r={4} fill="#2563eb" />
+            </g>
+          )}
+
+          {/* 5. Selection Bounding Box & Direct Rotate Handle */}
           {selectionBox && !marquee && (
             <g>
               <rect
@@ -1044,7 +1418,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             </g>
           )}
 
-          {/* 4. Ghost Preview: Bond Drag */}
+          {/* 6. Ghost Preview: Bond Drag */}
           {bondDrag && bondDrag.hasDragged && (
             <g opacity={0.8} style={{ pointerEvents: 'none' }}>
               <line
@@ -1068,7 +1442,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             </g>
           )}
 
-          {/* 5. Ghost Preview: Zig-zag Carbon Chain */}
+          {/* 7. Ghost Preview: Zig-zag Carbon Chain */}
           {chainDrag && chainDrag.points.length >= 2 && (
             <g opacity={0.85} style={{ pointerEvents: 'none' }}>
               <polyline
@@ -1101,7 +1475,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             </g>
           )}
 
-          {/* 6. Ghost Preview: Cyclic Ring Template */}
+          {/* 8. Ghost Preview: Cyclic Ring / Scaffold Template */}
           {ringPreview && (
             <g opacity={0.62} style={{ pointerEvents: 'none' }}>
               {ringPreview.edges.map((e, idx) => {
@@ -1165,7 +1539,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             </g>
           )}
 
-          {/* 7. Marquee Selection Box */}
+          {/* 9. Marquee Selection Box */}
           {marquee && (
             <rect
               x={Math.min(marquee.start.x, marquee.current.x)}
@@ -1181,12 +1555,53 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         </g>
       </svg>
 
+      {/* Inline Popover Editor for Text Notes & Reaction Arrow Conditions */}
+      {annEditor && (
+        <form
+          className="inline-ann-editor"
+          style={{
+            left: Math.max(16, Math.min(window.innerWidth - 320, annEditor.worldPos.x * viewport.zoom + viewport.panX)),
+            top: Math.max(16, annEditor.worldPos.y * viewport.zoom + viewport.panY - 14),
+          }}
+          onSubmit={handleAnnEditorSubmit}
+        >
+          <div className="inline-ann-title">
+            {annEditor.mode === 'edit-arrow' ? '반응 조건 편집 (화살표 위/아래)' : '텍스트 주석 입력'}
+          </div>
+          <input
+            type="text"
+            className="text-input"
+            placeholder={annEditor.mode === 'edit-arrow' ? '위쪽 조건 (예: Pd/C, H₂)' : '텍스트 입력 (예: 85% yield)'}
+            value={annEditor.text}
+            onChange={(e) => setAnnEditor({ ...annEditor, text: e.target.value })}
+            autoFocus
+          />
+          {annEditor.mode === 'edit-arrow' && (
+            <input
+              type="text"
+              className="text-input"
+              placeholder="아래쪽 조건 (예: EtOH, rt, 2h)"
+              value={annEditor.textBelow}
+              onChange={(e) => setAnnEditor({ ...annEditor, textBelow: e.target.value })}
+            />
+          )}
+          <div className="inline-ann-actions">
+            <button type="button" className="mini-btn" onClick={() => setAnnEditor(null)}>
+              취소
+            </button>
+            <button type="submit" className="mini-btn primary-mini">
+              적용
+            </button>
+          </div>
+        </form>
+      )}
+
       {/* Empty canvas onboarding overlay */}
-      {displayGraph.atoms.length === 0 && (
+      {displayGraph.atoms.length === 0 && annotations.length === 0 && (
         <div className="empty-hint" style={{ pointerEvents: 'none' }}>
           <div className="empty-hint-title">캔버스를 클릭하거나 드래그하여 구조를 그리세요</div>
           <div className="empty-hint-sub">
-            결합선 클릭·드래그 · 고리 템플릿 클릭(기존 결합 위 축합) · 우클릭: 지우개↔단일결합 전환
+            결합선 클릭·드래그 · 고리/스캐폴드 배치 · 우클릭: 지우개↔단일결합 · 불러오기에서 화합물 이름 검색
           </div>
         </div>
       )}

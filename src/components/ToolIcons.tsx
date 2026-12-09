@@ -108,5 +108,75 @@ export const RingIcon: React.FC<{ id: RingTemplateId }> = ({ id }) => {
           <circle cx="15.5" cy="10" r="2.5" strokeWidth="1.15" />
         </svg>
       );
+    case 'piperidine':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+          <polyline points="12.5,3.8 16.5,6.2 16.5,13.8 10,17.5 3.5,13.8 3.5,6.2 7.5,3.8" />
+          <text x="10" y="6.2" textAnchor="middle" fontSize="6.5" fontWeight="700" fill="currentColor" stroke="none">N</text>
+        </svg>
+      );
+    case 'piperazine':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+          <polyline points="12.5,3.8 16.5,6.2 16.5,13.8 12.5,16.2" />
+          <polyline points="7.5,16.2 3.5,13.8 3.5,6.2 7.5,3.8" />
+          <text x="10" y="6.2" textAnchor="middle" fontSize="6.2" fontWeight="700" fill="currentColor" stroke="none">N</text>
+          <text x="10" y="18.2" textAnchor="middle" fontSize="6.2" fontWeight="700" fill="currentColor" stroke="none">N</text>
+        </svg>
+      );
+    case 'morpholine':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+          <polyline points="12.5,3.8 16.5,6.2 16.5,13.8 12.5,16.2" />
+          <polyline points="7.5,16.2 3.5,13.8 3.5,6.2 7.5,3.8" />
+          <text x="10" y="6.2" textAnchor="middle" fontSize="6.2" fontWeight="700" fill="currentColor" stroke="none">N</text>
+          <text x="10" y="18.2" textAnchor="middle" fontSize="6.2" fontWeight="700" fill="currentColor" stroke="none">O</text>
+        </svg>
+      );
+    case 'pyrrolidine':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+          <polyline points="12.5,4.2 17,8 14.3,16.2 5.7,16.2 3,8 7.5,4.2" />
+          <text x="10" y="6.5" textAnchor="middle" fontSize="6.5" fontWeight="700" fill="currentColor" stroke="none">N</text>
+        </svg>
+      );
+    case 'thf':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+          <polyline points="12.5,4.2 17,8 14.3,16.2 5.7,16.2 3,8 7.5,4.2" />
+          <text x="10" y="6.5" textAnchor="middle" fontSize="6.5" fontWeight="700" fill="currentColor" stroke="none">O</text>
+        </svg>
+      );
+    case 'imidazole':
+    case 'pyrazole':
+    case 'thiazole':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+          <polyline points="12.5,4.2 17,8 14.3,16.2 5.7,16.2 3,8 7.5,4.2" />
+          <circle cx="10" cy="11" r="3" strokeWidth="1.1" />
+          <text x="10" y="6.4" textAnchor="middle" fontSize="6.2" fontWeight="700" fill="currentColor" stroke="none">
+            {id === 'thiazole' ? 'S' : 'N'}
+          </text>
+        </svg>
+      );
+    case 'indole':
+      return (
+        <svg width="18" height="18" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round">
+          <polygon points="6.5,4.2 11,6.8 11,13.2 6.5,15.8 2,13.2 2,6.8" />
+          <polyline points="11,6.8 16.5,5.5 19.8,10 16.5,14.5 11,13.2" />
+          <circle cx="6.5" cy="10" r="2.3" strokeWidth="1.1" />
+          <text x="15.5" y="16.5" textAnchor="middle" fontSize="5.5" fontWeight="700" fill="currentColor" stroke="none">N</text>
+        </svg>
+      );
+    case 'quinoline':
+      return (
+        <svg width="18" height="18" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round">
+          <polygon points="6.5,4.2 11,6.8 11,13.2 6.5,15.8 2,13.2 2,6.8" />
+          <polyline points="11,6.8 15.5,4.2 20,6.8 20,13.2 17.6,14.6" />
+          <circle cx="6.5" cy="10" r="2.3" strokeWidth="1.1" />
+          <circle cx="15.5" cy="10" r="2.3" strokeWidth="1.1" />
+          <text x="15.2" y="17.2" textAnchor="middle" fontSize="5.5" fontWeight="700" fill="currentColor" stroke="none">N</text>
+        </svg>
+      );
   }
 };

@@ -1,4 +1,4 @@
-import { Atom, Bond, BondOrder, MoleculeGraph, Point, RingTemplateId } from './types';
+import { Atom, Bond, BondOrder, CanvasAnnotation, MedChemScaffoldId, MoleculeGraph, Point, RingTemplateId } from './types';
 
 export const BOND_LENGTH = 46; // World SVG units per standard bond
 export const ATOM_HIT_RADIUS = 14;
@@ -72,6 +72,31 @@ export function findNearestBond(
   return best;
 }
 
+export function findNearestAnnotation(
+  p: Point,
+  annotations: CanvasAnnotation[] | undefined
+): CanvasAnnotation | null {
+  if (!annotations || annotations.length === 0) return null;
+  for (let i = annotations.length - 1; i >= 0; i--) {
+    const ann = annotations[i];
+    if (ann.type === 'plus') {
+      if (dist(p, { x: ann.x, y: ann.y }) <= 16) return ann;
+    } else if (ann.type === 'text') {
+      const estW = Math.max(32, ann.text.length * 8.5 + 12);
+      if (Math.abs(p.x - ann.x) <= estW / 2 + 6 && Math.abs(p.y - ann.y) <= 16) return ann;
+    } else if (ann.type === 'arrow') {
+      const d = distanceToSegment(p, { x: ann.x1, y: ann.y1 }, { x: ann.x2, y: ann.y2 });
+      if (d <= 14) return ann;
+      // Also allow hitting above/below condition labels
+      const mid = { x: (ann.x1 + ann.x2) / 2, y: (ann.y1 + ann.y2) / 2 };
+      if ((ann.labelAbove || ann.labelBelow) && Math.abs(p.x - mid.x) <= 44 && Math.abs(p.y - mid.y) <= 26) {
+        return ann;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Return exact 180° straight-line continuation angle when extending a single bond with a triple bond
  * or extending a triple bond with a single bond (sp linear geometry).
@@ -126,18 +151,16 @@ export function computeOptimalSproutAngle(
   }
 
   if (neighborAngles.length === 0) {
-    return -Math.PI / 6; // -30° upward-right
+    return -Math.PI / 6;
   }
 
   if (neighborAngles.length === 1) {
     const a = neighborAngles[0];
-    // Pick ±120° zig-zag, preferring the one pointing more horizontally / away from crowding
     const cand1 = normalizeAngle(a + (2 * Math.PI) / 3);
     const cand2 = normalizeAngle(a - (2 * Math.PI) / 3);
     const p1 = { x: origin.x + Math.cos(cand1) * BOND_LENGTH, y: origin.y + Math.sin(cand1) * BOND_LENGTH };
     const p2 = { x: origin.x + Math.cos(cand2) * BOND_LENGTH, y: origin.y + Math.sin(cand2) * BOND_LENGTH };
 
-    // Prefer candidate that stays farther from other existing atoms (avoids collisions)
     let minD1 = Infinity;
     let minD2 = Infinity;
     for (const other of graph.atoms) {
@@ -148,11 +171,9 @@ export function computeOptimalSproutAngle(
     if (Math.abs(minD1 - minD2) > 4) {
       return minD1 > minD2 ? cand1 : cand2;
     }
-    // Otherwise prefer the more horizontal zig-zag continuation (larger |cos|)
     return Math.abs(Math.cos(cand1)) >= Math.abs(Math.cos(cand2)) ? cand1 : cand2;
   }
 
-  // Sort angles ascending and bisect the largest angular gap
   neighborAngles.sort((a, b) => a - b);
   let maxGap = -1;
   let bestMid = 0;
@@ -176,8 +197,9 @@ export interface RingPreview {
 interface RingSpec {
   sides: number;
   aromatic?: boolean;
-  pyridine?: boolean;
-  naphthalene?: boolean;
+  heteroMap?: Record<number, string>;
+  doubleEdges?: number[];
+  bicyclic?: 'naphthalene' | 'quinoline' | 'indole';
 }
 
 export const RING_TEMPLATES: Record<
@@ -189,11 +211,36 @@ export const RING_TEMPLATES: Record<
   cyclopentane: { id: 'cyclopentane', label: 'Cyclopentane (5)', shortLabel: '5', spec: { sides: 5 } },
   cyclohexane:  { id: 'cyclohexane',  label: 'Cyclohexane (6)',  shortLabel: '6', spec: { sides: 6 } },
   benzene:      { id: 'benzene',      label: 'Benzene',          shortLabel: 'Ph', spec: { sides: 6, aromatic: true } },
-  pyridine:     { id: 'pyridine',     label: 'Pyridine',         shortLabel: 'Py', spec: { sides: 6, aromatic: true, pyridine: true } },
+  pyridine:     { id: 'pyridine',     label: 'Pyridine',         shortLabel: 'Py', spec: { sides: 6, aromatic: true, heteroMap: { 0: 'N' } } },
   cycloheptane: { id: 'cycloheptane', label: 'Cycloheptane (7)', shortLabel: '7', spec: { sides: 7 } },
   cyclooctane:  { id: 'cyclooctane',  label: 'Cyclooctane (8)',  shortLabel: '8', spec: { sides: 8 } },
-  naphthalene:  { id: 'naphthalene',  label: 'Naphthalene',      shortLabel: 'Naph', spec: { sides: 6, aromatic: true, naphthalene: true } },
+  naphthalene:  { id: 'naphthalene',  label: 'Naphthalene',      shortLabel: 'Naph', spec: { sides: 6, aromatic: true, bicyclic: 'naphthalene' } },
+
+  // MedChem Heterocycle & Bicyclic Scaffolds
+  piperidine:   { id: 'piperidine',   label: 'Piperidine',       shortLabel: 'Pip',  spec: { sides: 6, heteroMap: { 0: 'N' } } },
+  piperazine:   { id: 'piperazine',   label: 'Piperazine',       shortLabel: 'Pipz', spec: { sides: 6, heteroMap: { 0: 'N', 3: 'N' } } },
+  morpholine:   { id: 'morpholine',   label: 'Morpholine',       shortLabel: 'Mor',  spec: { sides: 6, heteroMap: { 0: 'N', 3: 'O' } } },
+  pyrrolidine:  { id: 'pyrrolidine',  label: 'Pyrrolidine',      shortLabel: 'Pyrr', spec: { sides: 5, heteroMap: { 0: 'N' } } },
+  thf:          { id: 'thf',          label: 'THF (Oxolane)',    shortLabel: 'THF',  spec: { sides: 5, heteroMap: { 0: 'O' } } },
+  imidazole:    { id: 'imidazole',    label: 'Imidazole',        shortLabel: 'Imid', spec: { sides: 5, heteroMap: { 0: 'N', 2: 'N' }, doubleEdges: [1, 3] } },
+  pyrazole:     { id: 'pyrazole',     label: 'Pyrazole',         shortLabel: 'Pyz',  spec: { sides: 5, heteroMap: { 0: 'N', 1: 'N' }, doubleEdges: [1, 3] } },
+  thiazole:     { id: 'thiazole',     label: 'Thiazole',         shortLabel: 'Thz',  spec: { sides: 5, heteroMap: { 0: 'S', 2: 'N' }, doubleEdges: [1, 3] } },
+  indole:       { id: 'indole',       label: 'Indole',           shortLabel: 'Ind',  spec: { sides: 6, aromatic: true, bicyclic: 'indole' } },
+  quinoline:    { id: 'quinoline',    label: 'Quinoline',        shortLabel: 'Quin', spec: { sides: 6, aromatic: true, bicyclic: 'quinoline' } },
 };
+
+export const MEDCHEM_SCAFFOLD_LIST: MedChemScaffoldId[] = [
+  'piperidine',
+  'piperazine',
+  'morpholine',
+  'pyrrolidine',
+  'thf',
+  'imidazole',
+  'pyrazole',
+  'thiazole',
+  'indole',
+  'quinoline',
+];
 
 function buildPolygonOnEdge(
   p0: Point,
@@ -206,11 +253,9 @@ function buildPolygonOnEdge(
   const edgeLen = Math.hypot(dx, dy) || BOND_LENGTH;
   const ux = dx / edgeLen;
   const uy = dy / edgeLen;
-  // Perpendicular unit vector
   const nx = -uy * sideSign;
   const ny = ux * sideSign;
 
-  // Distance from edge midpoint to polygon center
   const apothem = edgeLen / (2 * Math.tan(Math.PI / sides));
   const midX = (p0.x + p1.x) / 2;
   const midY = (p0.y + p1.y) / 2;
@@ -219,7 +264,6 @@ function buildPolygonOnEdge(
 
   const startAngle = Math.atan2(p0.y - cy, p0.x - cx);
   const nextAngle = Math.atan2(p1.y - cy, p1.x - cx);
-  // Determine winding direction from p0 -> p1 around center
   let delta = nextAngle - startAngle;
   while (delta > Math.PI) delta -= 2 * Math.PI;
   while (delta < -Math.PI) delta += 2 * Math.PI;
@@ -244,7 +288,6 @@ function buildRegularPolygonAtCenter(
   rotationOffset?: number
 ): Point[] {
   const radius = bondLength / (2 * Math.sin(Math.PI / sides));
-  // Classic ChemDraw orientation: point-up for 6-ring (-90°), flat-bottom for 3/4/5-ring
   const defaultRot =
     sides === 6
       ? -Math.PI / 2
@@ -263,62 +306,71 @@ function buildRegularPolygonAtCenter(
   return pts;
 }
 
-/**
- * Compute live preview & placement geometry for any cyclic ring template
- * supporting free placement, bond fusion, and atom vertex attachment.
- */
-export function computeRingPlacement(
-  templateId: RingTemplateId,
+function buildBicyclicPreview(
+  kind: 'naphthalene' | 'quinoline' | 'indole',
   cursor: Point,
-  graph: MoleculeGraph
+  graph: MoleculeGraph,
+  hoveredAtom: Atom | null
 ): RingPreview {
-  const spec = RING_TEMPLATES[templateId].spec;
-  const hoveredAtom = findNearestAtom(cursor, graph.atoms, ATOM_HIT_RADIUS + 2);
-  const hoveredBond = hoveredAtom ? null : findNearestBond(cursor, graph, BOND_HIT_DISTANCE + 3);
-  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
+  const r = BOND_LENGTH;
+  const dx = Math.cos(Math.PI / 6) * r;
+  const dy = Math.sin(Math.PI / 6) * r;
+  let cx = cursor.x;
+  let cy = cursor.y;
+  let rot = 0;
+  if (hoveredAtom) {
+    const ang = computeOptimalSproutAngle(hoveredAtom.id, graph);
+    rot = ang;
+    cx = hoveredAtom.x + Math.cos(ang) * r;
+    cy = hoveredAtom.y + Math.sin(ang) * r;
+  }
 
-  if (spec.naphthalene) {
-    // Naphthalene = two fused benzene rings (10 atoms, 11 bonds)
-    const r = BOND_LENGTH;
-    const dx = Math.cos(Math.PI / 6) * r;
-    const dy = Math.sin(Math.PI / 6) * r;
-    let cx = cursor.x;
-    let cy = cursor.y;
-    let rot = 0;
-    if (hoveredAtom) {
-      const ang = computeOptimalSproutAngle(hoveredAtom.id, graph);
-      rot = ang;
-      cx = hoveredAtom.x + Math.cos(ang) * r;
-      cy = hoveredAtom.y + Math.sin(ang) * r;
-    }
-    const rawPts: Point[] = [
-      // Left ring (center at -dx, 0)
-      { x: -dx, y: -r },
-      { x: 0, y: -dy },
-      { x: 0, y: dy },
-      { x: -dx, y: r },
-      { x: -2 * dx, y: dy },
-      { x: -2 * dx, y: -dy },
-      // Right ring additional 4 vertices (center at +dx, 0)
-      { x: dx, y: -r },
-      { x: 2 * dx, y: -dy },
-      { x: 2 * dx, y: dy },
-      { x: dx, y: r },
+  let rawVerts: Array<{ x: number; y: number; el: string }>;
+  let edges: Array<{ from: number; to: number; order: BondOrder }>;
+
+  if (kind === 'indole') {
+    // Left benzene ring (vertices 0..5, shared vertical edge 1 -> 2 at x=0, y=-dy..+dy)
+    // Right pyrrole 5-ring fused onto edge 1 (0, -dy) -> 2 (0, +dy)
+    const pentEdge = buildPolygonOnEdge({ x: 0, y: -dy }, { x: 0, y: dy }, 5, -1);
+    rawVerts = [
+      { x: -dx, y: -r, el: 'C' },
+      { x: 0, y: -dy, el: 'C' },
+      { x: 0, y: dy, el: 'C' },
+      { x: -dx, y: r, el: 'C' },
+      { x: -2 * dx, y: dy, el: 'C' },
+      { x: -2 * dx, y: -dy, el: 'C' },
+      // Pyrrole 3 remaining vertices: pentEdge[2] (bottom-right), pentEdge[3] (far-right), pentEdge[4] (top-right)
+      { x: pentEdge[2].x, y: pentEdge[2].y, el: 'N' },
+      { x: pentEdge[3].x, y: pentEdge[3].y, el: 'C' },
+      { x: pentEdge[4].x, y: pentEdge[4].y, el: 'C' },
     ];
-    const cosR = Math.cos(rot);
-    const sinR = Math.sin(rot);
-    const vertices = rawPts.map((pt) => {
-      const rx = cx + pt.x * cosR - pt.y * sinR;
-      const ry = cy + pt.x * sinR + pt.y * cosR;
-      const snap = findNearestAtom({ x: rx, y: ry }, graph.atoms, SNAP_MERGE_RADIUS);
-      return {
-        x: snap ? snap.x : rx,
-        y: snap ? snap.y : ry,
-        element: snap ? snap.element : 'C',
-        mergedAtomId: snap?.id,
-      };
-    });
-    const edges: Array<{ from: number; to: number; order: BondOrder }> = [
+    edges = [
+      { from: 0, to: 1, order: 1 },
+      { from: 1, to: 2, order: 2 },
+      { from: 2, to: 3, order: 1 },
+      { from: 3, to: 4, order: 2 },
+      { from: 4, to: 5, order: 1 },
+      { from: 5, to: 0, order: 2 },
+      { from: 2, to: 6, order: 1 },
+      { from: 6, to: 7, order: 1 },
+      { from: 7, to: 8, order: 2 },
+      { from: 8, to: 1, order: 1 },
+    ];
+  } else {
+    // Naphthalene or Quinoline (N at vertex 9, bottom-right of pyridine ring)
+    rawVerts = [
+      { x: -dx, y: -r, el: 'C' },
+      { x: 0, y: -dy, el: 'C' },
+      { x: 0, y: dy, el: 'C' },
+      { x: -dx, y: r, el: 'C' },
+      { x: -2 * dx, y: dy, el: 'C' },
+      { x: -2 * dx, y: -dy, el: 'C' },
+      { x: dx, y: -r, el: 'C' },
+      { x: 2 * dx, y: -dy, el: 'C' },
+      { x: 2 * dx, y: dy, el: 'C' },
+      { x: dx, y: r, el: kind === 'quinoline' ? 'N' : 'C' },
+    ];
+    edges = [
       { from: 0, to: 1, order: 1 },
       { from: 1, to: 2, order: 2 },
       { from: 2, to: 3, order: 1 },
@@ -331,7 +383,40 @@ export function computeRingPlacement(
       { from: 8, to: 9, order: 2 },
       { from: 9, to: 2, order: 1 },
     ];
-    return { vertices, edges };
+  }
+
+  const cosR = Math.cos(rot);
+  const sinR = Math.sin(rot);
+  const vertices = rawVerts.map((pt) => {
+    const rx = cx + pt.x * cosR - pt.y * sinR;
+    const ry = cy + pt.x * sinR + pt.y * cosR;
+    const snap = findNearestAtom({ x: rx, y: ry }, graph.atoms, SNAP_MERGE_RADIUS);
+    return {
+      x: snap ? snap.x : rx,
+      y: snap ? snap.y : ry,
+      element: snap ? snap.element : pt.el,
+      mergedAtomId: snap?.id,
+    };
+  });
+  return { vertices, edges };
+}
+
+/**
+ * Compute live preview & placement geometry for any cyclic ring or MedChem scaffold template
+ * supporting free placement, bond fusion, and atom vertex attachment.
+ */
+export function computeRingPlacement(
+  templateId: RingTemplateId,
+  cursor: Point,
+  graph: MoleculeGraph
+): RingPreview {
+  const spec = RING_TEMPLATES[templateId].spec;
+  const hoveredAtom = findNearestAtom(cursor, graph.atoms, ATOM_HIT_RADIUS + 2);
+  const hoveredBond = hoveredAtom ? null : findNearestBond(cursor, graph, BOND_HIT_DISTANCE + 3);
+  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
+
+  if (spec.bicyclic) {
+    return buildBicyclicPreview(spec.bicyclic, cursor, graph, hoveredAtom);
   }
 
   let pts: Point[];
@@ -340,12 +425,10 @@ export function computeRingPlacement(
     const a1 = atomMap.get(hoveredBond.from)!;
     const a2 = atomMap.get(hoveredBond.to)!;
 
-    // Choose the side of the bond that is AWAY from existing neighbors (outward fusion!)
     const candPlus = buildPolygonOnEdge(a1, a2, spec.sides, 1);
     const candMinus = buildPolygonOnEdge(a1, a2, spec.sides, -1);
 
     const scoreCandidate = (cand: Point[]): number => {
-      // Average minimum distance of the new vertices (indices 2..n-1) to existing atoms
       let sum = 0;
       for (let i = 2; i < cand.length; i++) {
         let minD = Infinity;
@@ -363,14 +446,12 @@ export function computeRingPlacement(
     if (Math.abs(sPlus - sMinus) > 5) {
       pts = sPlus >= sMinus ? candPlus : candMinus;
     } else {
-      // Otherwise pick side toward cursor
       const midX = (a1.x + a2.x) / 2;
       const midY = (a1.y + a2.y) / 2;
       const cross = (a2.x - a1.x) * (cursor.y - midY) - (a2.y - a1.y) * (cursor.x - midX);
       pts = cross >= 0 ? candPlus : candMinus;
     }
   } else if (hoveredAtom) {
-    // Attach ring sharing vertex `hoveredAtom`, pointing along optimal sprout angle
     const sproutAngle = computeOptimalSproutAngle(hoveredAtom.id, graph);
     const radius = BOND_LENGTH / (2 * Math.sin(Math.PI / spec.sides));
     const center = {
@@ -384,7 +465,7 @@ export function computeRingPlacement(
 
   const vertices = pts.map((pt, idx) => {
     const snap = findNearestAtom(pt, graph.atoms, SNAP_MERGE_RADIUS);
-    const defaultEl = spec.pyridine && idx === 0 ? 'N' : 'C';
+    const defaultEl = spec.heteroMap?.[idx] ?? 'C';
     return {
       x: snap ? snap.x : pt.x,
       y: snap ? snap.y : pt.y,
@@ -393,18 +474,23 @@ export function computeRingPlacement(
     };
   });
 
-  // Determine edges (if fused to an existing double bond, alternate kekule bonds cleanly!)
   let doubleOffset = 0;
   if (spec.aromatic && hoveredBond && hoveredBond.order === 2) {
-    doubleOffset = 0; // edge 0->1 is double, so 2->3 and 4->5 are double
+    doubleOffset = 0;
   } else if (spec.aromatic && hoveredBond && hoveredBond.order === 1) {
-    doubleOffset = 1; // edge 0->1 is single, so 1->2, 3->4, 5->0 are double
+    doubleOffset = 1;
   }
 
+  const explicitDoubles = spec.doubleEdges ? new Set(spec.doubleEdges) : null;
   const edges: Array<{ from: number; to: number; order: BondOrder }> = [];
   for (let i = 0; i < spec.sides; i++) {
     const next = (i + 1) % spec.sides;
-    const order: BondOrder = spec.aromatic && i % 2 === doubleOffset ? 2 : 1;
+    let order: BondOrder = 1;
+    if (explicitDoubles) {
+      order = explicitDoubles.has(i) ? 2 : 1;
+    } else if (spec.aromatic && i % 2 === doubleOffset) {
+      order = 2;
+    }
     edges.push({ from: i, to: next, order });
   }
 
@@ -420,9 +506,7 @@ export function computeChainPoints(start: Point, cursor: Point): Point[] {
   const totalDist = Math.hypot(dx, dy);
   if (totalDist < BOND_LENGTH * 0.45) return [start];
 
-  // Snap primary axis to 30° increments
   const baseAngle = snapAngle(Math.atan2(dy, dx), 30);
-  // Each zig-zag step advances along baseAngle by BOND_LENGTH * cos(30°)
   const stepAdvance = BOND_LENGTH * Math.cos(Math.PI / 6);
   const numBonds = Math.max(1, Math.min(24, Math.round(totalDist / stepAdvance)));
 
@@ -441,7 +525,6 @@ export function computeChainPoints(start: Point, cursor: Point): Point[] {
 
 /**
  * Find small rings (length 3..8) so double bonds can offset their inner line toward the ring centroid.
- * Returns a map from bondId -> ring centroid point.
  */
 export function findBondRingCentroids(graph: MoleculeGraph): Map<string, Point> {
   const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
@@ -454,7 +537,6 @@ export function findBondRingCentroids(graph: MoleculeGraph): Map<string, Point> 
 
   const result = new Map<string, Point>();
 
-  // For each bond, run BFS shortest path from b.from to b.to without using b itself (max depth 7 => ring size <= 8)
   for (const b of graph.bonds) {
     if (b.order !== 2) continue;
 
@@ -515,6 +597,5 @@ export function shouldPutHydrogensOnLeft(atom: Atom, graph: MoleculeGraph): bool
     }
   }
   if (count === 0) return false;
-  // If connected bonds are mostly to the RIGHT (sumDx > 0), put H on the LEFT (e.g. HO—C)
   return sumDx > 4;
 }

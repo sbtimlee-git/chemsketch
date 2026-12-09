@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { Check, Copy, Download, FileUp, Image, Send, X } from 'lucide-react';
+import { Check, Copy, Download, FileUp, Image, Loader2, Search, Send, X } from 'lucide-react';
+import { fetchPubChemByName } from '../core/chemEngine';
 import { exportToPngBlob, exportToSvgString } from '../core/svgExport';
-import { ExportPayload, MoleculeGraph } from '../core/types';
+import { ExportPayload, MoleculeGraph, StereoLabels } from '../core/types';
 
 interface ImportModalProps {
   onClose: () => void;
@@ -16,11 +17,28 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   onImportMolfile,
   onImportJson,
 }) => {
-  const [tab, setTab] = useState<'smiles' | 'mol' | 'file'>('smiles');
+  const [tab, setTab] = useState<'pubchem' | 'smiles' | 'mol' | 'file'>('pubchem');
+  const [nameQuery, setNameQuery] = useState('');
+  const [searching, setSearching] = useState(false);
   const [smilesInput, setSmilesInput] = useState('');
   const [molInput, setMolInput] = useState('');
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handlePubChemSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSearching(true);
+    try {
+      const res = await fetchPubChemByName(nameQuery);
+      onImportSmiles(res.smiles, res.name);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'PubChem 검색에 실패했습니다.');
+    } finally {
+      setSearching(false);
+    }
+  };
 
   const handleSmilesSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,7 +86,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3>구조 불러오기 (Import)</h3>
           <button type="button" className="icon-btn" onClick={onClose}>
@@ -77,22 +95,64 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         </div>
 
         <div className="modal-tabs">
-          <button type="button" className={tab === 'smiles' ? 'active' : ''} onClick={() => setTab('smiles')}>
+          <button type="button" className={tab === 'pubchem' ? 'active' : ''} onClick={() => { setTab('pubchem'); setError(null); }}>
+            이름 / CAS 검색
+          </button>
+          <button type="button" className={tab === 'smiles' ? 'active' : ''} onClick={() => { setTab('smiles'); setError(null); }}>
             SMILES 입력
           </button>
-          <button type="button" className={tab === 'mol' ? 'active' : ''} onClick={() => setTab('mol')}>
-            MOL / SDF 붙여넣기
+          <button type="button" className={tab === 'mol' ? 'active' : ''} onClick={() => { setTab('mol'); setError(null); }}>
+            MOL / SDF
           </button>
-          <button type="button" className={tab === 'file' ? 'active' : ''} onClick={() => setTab('file')}>
+          <button type="button" className={tab === 'file' ? 'active' : ''} onClick={() => { setTab('file'); setError(null); }}>
             파일 업로드
           </button>
         </div>
 
         {error && <div className="modal-error">{error}</div>}
 
+        {tab === 'pubchem' && (
+          <form onSubmit={handlePubChemSubmit} className="modal-body">
+            <label className="field-label">화합물 영문명 또는 CAS 번호 (PubChem 실시간 조회)</label>
+            <input
+              type="text"
+              className="text-input"
+              placeholder="예: Oseltamivir, Indinavir, Penicillin G, 50-78-2"
+              value={nameQuery}
+              onChange={(e) => setNameQuery(e.target.value)}
+              disabled={searching}
+              autoFocus
+            />
+            <div className="quick-chips">
+              <span>인기 검색:</span>
+              <button type="button" onClick={() => setNameQuery('Oseltamivir')}>
+                Oseltamivir
+              </button>
+              <button type="button" onClick={() => setNameQuery('Indinavir')}>
+                Indinavir
+              </button>
+              <button type="button" onClick={() => setNameQuery('Penicillin G')}>
+                Penicillin G
+              </button>
+              <button type="button" onClick={() => setNameQuery('50-78-2')}>
+                50-78-2 (Aspirin)
+              </button>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn-secondary" onClick={onClose}>
+                취소
+              </button>
+              <button type="submit" className="btn-primary" disabled={searching || !nameQuery.trim()}>
+                {searching ? <Loader2 size={14} className="spin" /> : <Search size={14} />}
+                {searching ? 'PubChem 검색 중...' : '검색 후 불러오기'}
+              </button>
+            </div>
+          </form>
+        )}
+
         {tab === 'smiles' && (
           <form onSubmit={handleSmilesSubmit} className="modal-body">
-            <label className="field-label">SMILES 문자열 (자동 2D 좌표 배치)</label>
+            <label className="field-label">SMILES 문자열 (입체화학 포함 자동 2D 좌표 배치)</label>
             <input
               type="text"
               className="text-input mono"
@@ -106,11 +166,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               <button type="button" onClick={() => setSmilesInput('CC(=O)Oc1ccccc1C(=O)O')}>
                 Aspirin
               </button>
-              <button type="button" onClick={() => setSmilesInput('Cn1cnc2c1c(=O)n(C)c(=O)n2C')}>
-                Caffeine
+              <button type="button" onClick={() => setSmilesInput('CC(C)Cc1ccc([C@H](C)C(=O)O)cc1')}>
+                (S)-Ibuprofen
               </button>
-              <button type="button" onClick={() => setSmilesInput('CC(C)Cc1ccc(C(C)C(=O)O)cc1')}>
-                Ibuprofen
+              <button type="button" onClick={() => setSmilesInput('Oc1ccc(/C=C/c2cc(O)cc(O)c2)cc1')}>
+                (E)-Resveratrol
               </button>
             </div>
             <div className="modal-footer">
@@ -176,6 +236,7 @@ interface ExportModalProps {
   graph: MoleculeGraph;
   payload: ExportPayload;
   useCpkColors: boolean;
+  stereoLabels?: StereoLabels;
   isEmbedded: boolean;
   onSendToHost?: () => void;
   onClose: () => void;
@@ -196,6 +257,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   graph,
   payload,
   useCpkColors,
+  stereoLabels,
   isEmbedded,
   onSendToHost,
   onClose,
@@ -233,7 +295,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleDownloadSvg = () => {
-    const svg = exportToSvgString(graph, { useCpkColors, transparent: transparentPng });
+    const svg = exportToSvgString(graph, {
+      useCpkColors,
+      transparent: transparentPng,
+      stereoLabels,
+    });
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     downloadBlob(blob, `${safeBaseName}.svg`);
   };
@@ -243,9 +309,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       useCpkColors,
       transparent: transparentPng,
       scale: 3,
+      stereoLabels,
     });
     downloadBlob(blob, `${safeBaseName}.png`);
   };
+
+  const hasContent = graph.atoms.length > 0 || (graph.annotations?.length ?? 0) > 0;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -305,7 +374,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="image-export-left">
               <Image size={16} />
               <div>
-                <strong>이미지 내보내기 (논문·보고서용)</strong>
+                <strong>이미지 내보내기 (반응식·입체표기 포함)</strong>
                 <label className="checkbox-inline">
                   <input
                     type="checkbox"
@@ -317,10 +386,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
             </div>
             <div className="image-export-btns">
-              <button type="button" className="btn-secondary" onClick={handleDownloadSvg} disabled={graph.atoms.length === 0}>
+              <button type="button" className="btn-secondary" onClick={handleDownloadSvg} disabled={!hasContent}>
                 SVG 벡터
               </button>
-              <button type="button" className="btn-secondary" onClick={handleDownloadPng} disabled={graph.atoms.length === 0}>
+              <button type="button" className="btn-secondary" onClick={handleDownloadPng} disabled={!hasContent}>
                 PNG 고해상도 (3x)
               </button>
             </div>

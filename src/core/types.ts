@@ -22,13 +22,42 @@ export interface Bond {
   stereo: BondStereo;
 }
 
+export interface ReactionArrowAnnotation {
+  id: string;
+  type: 'arrow';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  labelAbove?: string;
+  labelBelow?: string;
+}
+
+export interface PlusAnnotation {
+  id: string;
+  type: 'plus';
+  x: number;
+  y: number;
+}
+
+export interface TextAnnotation {
+  id: string;
+  type: 'text';
+  x: number;
+  y: number;
+  text: string;
+}
+
+export type CanvasAnnotation = ReactionArrowAnnotation | PlusAnnotation | TextAnnotation;
+
 export interface MoleculeGraph {
   atoms: Atom[];
   bonds: Bond[];
+  annotations?: CanvasAnnotation[];
   name?: string;
 }
 
-export type RingTemplateId =
+export type CoreRingTemplateId =
   | 'cyclopropane'
   | 'cyclobutane'
   | 'cyclopentane'
@@ -38,6 +67,20 @@ export type RingTemplateId =
   | 'benzene'
   | 'pyridine'
   | 'naphthalene';
+
+export type MedChemScaffoldId =
+  | 'piperidine'
+  | 'piperazine'
+  | 'morpholine'
+  | 'pyrrolidine'
+  | 'thf'
+  | 'imidazole'
+  | 'pyrazole'
+  | 'thiazole'
+  | 'indole'
+  | 'quinoline';
+
+export type RingTemplateId = CoreRingTemplateId | MedChemScaffoldId;
 
 export type ToolType =
   | 'select'
@@ -52,7 +95,10 @@ export type ToolType =
   | 'group'
   | 'ring'
   | 'charge-plus'
-  | 'charge-minus';
+  | 'charge-minus'
+  | 'arrow'
+  | 'plus'
+  | 'text';
 
 export interface Point {
   x: number;
@@ -72,6 +118,11 @@ export interface ValenceWarning {
   message: string;
 }
 
+export interface StereoLabels {
+  atomStereo: Record<string, 'R' | 'S'>;
+  bondStereo: Record<string, 'E' | 'Z'>;
+}
+
 export interface MoleculeProperties {
   formula: string;
   formulaParts: FormulaPart[];
@@ -89,6 +140,7 @@ export interface MoleculeProperties {
   rotatableBonds?: number;
   lipinskiViolations?: number;
   valenceWarnings: ValenceWarning[];
+  stereo: StereoLabels;
 }
 
 export interface ExportPayload {

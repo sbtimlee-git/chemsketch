@@ -1,7 +1,7 @@
 import { computeImplicitHydrogens, formatCharge, getBondOrderSum, getElementInfo, toSubscript } from './elements';
 import { FUNCTIONAL_GROUPS, getDynamicSuperatomLabel } from './functionalGroups';
 import { findBondRingCentroids, shouldPutHydrogensOnLeft } from './geometry';
-import { Atom, Bond, MoleculeGraph } from './types';
+import { Atom, Bond, MoleculeGraph, StereoLabels } from './types';
 
 export interface RenderAtomLabel {
   text: string;
@@ -280,10 +280,16 @@ function escapeXml(str: string): string {
  */
 export function exportToSvgString(
   graph: MoleculeGraph,
-  options: { useCpkColors?: boolean; transparent?: boolean; padding?: number } = {}
+  options: {
+    useCpkColors?: boolean;
+    transparent?: boolean;
+    padding?: number;
+    stereoLabels?: StereoLabels;
+  } = {}
 ): string {
-  const { useCpkColors = true, transparent = false, padding = 36 } = options;
-  if (graph.atoms.length === 0) {
+  const { useCpkColors = true, transparent = false, padding = 36, stereoLabels } = options;
+  const annotations = graph.annotations ?? [];
+  if (graph.atoms.length === 0 && annotations.length === 0) {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120"></svg>`;
   }
 
@@ -296,6 +302,19 @@ export function exportToSvgString(
     maxX = Math.max(maxX, a.x);
     minY = Math.min(minY, a.y);
     maxY = Math.max(maxY, a.y);
+  }
+  for (const ann of annotations) {
+    if (ann.type === 'arrow') {
+      minX = Math.min(minX, ann.x1, ann.x2);
+      maxX = Math.max(maxX, ann.x1, ann.x2);
+      minY = Math.min(minY, ann.y1 - 16, ann.y2 - 16);
+      maxY = Math.max(maxY, ann.y1 + 16, ann.y2 + 16);
+    } else {
+      minX = Math.min(minX, ann.x - 24);
+      maxX = Math.max(maxX, ann.x + 24);
+      minY = Math.min(minY, ann.y - 12);
+      maxY = Math.max(maxY, ann.y + 12);
+    }
   }
 
   const vx = minX - padding;
@@ -340,6 +359,74 @@ export function exportToSvgString(
     );
   }
 
+  const stereoParts: string[] = [];
+  if (stereoLabels) {
+    for (const [aid, tag] of Object.entries(stereoLabels.atomStereo)) {
+      const a = atomMap.get(aid);
+      if (!a) continue;
+      stereoParts.push(
+        `<text x="${(a.x + 11).toFixed(2)}" y="${(a.y - 8).toFixed(2)}" font-family="Inter, Arial, sans-serif" font-size="10" font-style="italic" font-weight="700" fill="#4f46e5">(${tag})</text>`
+      );
+    }
+    for (const [bid, tag] of Object.entries(stereoLabels.bondStereo)) {
+      const b = graph.bonds.find((x) => x.id === bid);
+      if (!b) continue;
+      const a1 = atomMap.get(b.from);
+      const a2 = atomMap.get(b.to);
+      if (!a1 || !a2) continue;
+      const mx = (a1.x + a2.x) / 2;
+      const my = (a1.y + a2.y) / 2 - 8;
+      stereoParts.push(
+        `<text x="${mx.toFixed(2)}" y="${my.toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="10" font-style="italic" font-weight="700" fill="#0d9488">(${tag})</text>`
+      );
+    }
+  }
+
+  const annParts: string[] = [];
+  for (const ann of annotations) {
+    if (ann.type === 'plus') {
+      annParts.push(
+        `<line x1="${(ann.x - 8).toFixed(2)}" y1="${ann.y.toFixed(2)}" x2="${(ann.x + 8).toFixed(2)}" y2="${ann.y.toFixed(2)}" stroke="#0f172a" stroke-width="2" stroke-linecap="round" />`,
+        `<line x1="${ann.x.toFixed(2)}" y1="${(ann.y - 8).toFixed(2)}" x2="${ann.x.toFixed(2)}" y2="${(ann.y + 8).toFixed(2)}" stroke="#0f172a" stroke-width="2" stroke-linecap="round" />`
+      );
+    } else if (ann.type === 'text') {
+      annParts.push(
+        `<text x="${ann.x.toFixed(2)}" y="${(ann.y + 5).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#1e293b">${escapeXml(ann.text)}</text>`
+      );
+    } else if (ann.type === 'arrow') {
+      const dx = ann.x2 - ann.x1;
+      const dy = ann.y2 - ann.y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len;
+      const uy = dy / len;
+      const nx = -uy;
+      const ny = ux;
+      const tipX = ann.x2;
+      const tipY = ann.y2;
+      const baseX = tipX - ux * 10;
+      const baseY = tipY - uy * 10;
+      const p1 = `${tipX.toFixed(2)},${tipY.toFixed(2)}`;
+      const p2 = `${(baseX + nx * 4.5).toFixed(2)},${(baseY + ny * 4.5).toFixed(2)}`;
+      const p3 = `${(baseX - nx * 4.5).toFixed(2)},${(baseY - ny * 4.5).toFixed(2)}`;
+      annParts.push(
+        `<line x1="${ann.x1.toFixed(2)}" y1="${ann.y1.toFixed(2)}" x2="${(tipX - ux * 6).toFixed(2)}" y2="${(tipY - uy * 6).toFixed(2)}" stroke="#0f172a" stroke-width="2" stroke-linecap="round" />`,
+        `<polygon points="${p1} ${p2} ${p3}" fill="#0f172a" />`
+      );
+      const midX = (ann.x1 + ann.x2) / 2;
+      const midY = (ann.y1 + ann.y2) / 2;
+      if (ann.labelAbove) {
+        annParts.push(
+          `<text x="${midX.toFixed(2)}" y="${(midY - 8).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">${escapeXml(ann.labelAbove)}</text>`
+        );
+      }
+      if (ann.labelBelow) {
+        annParts.push(
+          `<text x="${midX.toFixed(2)}" y="${(midY + 17).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">${escapeXml(ann.labelBelow)}</text>`
+        );
+      }
+    }
+  }
+
   const bgRect = transparent
     ? ''
     : `<rect x="${vx.toFixed(2)}" y="${vy.toFixed(2)}" width="${vw.toFixed(2)}" height="${vh.toFixed(2)}" fill="#ffffff" />`;
@@ -349,6 +436,8 @@ export function exportToSvgString(
     bgRect,
     ...bondParts,
     ...atomParts,
+    ...stereoParts,
+    ...annParts,
     '</svg>',
   ].join('\n');
 }
@@ -358,7 +447,7 @@ export function exportToSvgString(
  */
 export async function exportToPngBlob(
   graph: MoleculeGraph,
-  options: { useCpkColors?: boolean; transparent?: boolean; scale?: number } = {}
+  options: { useCpkColors?: boolean; transparent?: boolean; scale?: number; stereoLabels?: StereoLabels } = {}
 ): Promise<Blob> {
   const { scale = 3 } = options;
   const svgStr = exportToSvgString(graph, options);

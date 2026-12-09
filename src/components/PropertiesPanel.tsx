@@ -2,16 +2,20 @@ import React, { useState } from 'react';
 import { AlertTriangle, Check, Copy, Expand } from 'lucide-react';
 import { getElementInfo, QUICK_ELEMENTS } from '../core/elements';
 import { FUNCTIONAL_GROUP_LIST } from '../core/functionalGroups';
-import { MoleculeProperties, ToolType } from '../core/types';
+import { MEDCHEM_SCAFFOLD_LIST, RING_TEMPLATES } from '../core/geometry';
+import { MoleculeProperties, RingTemplateId, ToolType } from '../core/types';
+import { RingIcon } from './ToolIcons';
 
 interface PropertiesPanelProps {
   properties: MoleculeProperties;
   activeTool: ToolType;
   selectedElement: string;
   selectedGroup: string;
+  selectedRing: RingTemplateId;
   hasSuperatoms: boolean;
   onSelectElement: (el: string) => void;
   onSelectGroup: (groupId: string) => void;
+  onSelectScaffold: (ringId: RingTemplateId) => void;
   onExpandAllGroups: () => void;
 }
 
@@ -20,9 +24,11 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   activeTool,
   selectedElement,
   selectedGroup,
+  selectedRing,
   hasSuperatoms,
   onSelectElement,
   onSelectGroup,
+  onSelectScaffold,
   onExpandAllGroups,
 }) => {
   const [copiedSmiles, setCopiedSmiles] = useState(false);
@@ -37,6 +43,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
       // Fallback
     }
   };
+
+  const chiralCount = Object.keys(properties.stereo.atomStereo).length;
+  const ezCount = Object.keys(properties.stereo.bondStereo).length;
 
   return (
     <aside className="right-panel">
@@ -55,7 +64,16 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         </div>
 
         <div className="formula-hero">
-          <div className="formula-value">{properties.formula}</div>
+          <div className="formula-top">
+            <div className="formula-value">{properties.formula}</div>
+            {(chiralCount > 0 || ezCount > 0) && (
+              <span className="stereo-chip" title="IUPAC CIP 입체 중심 / E·Z 이중결합">
+                {chiralCount > 0 ? `R/S: ${chiralCount}` : ''}
+                {chiralCount > 0 && ezCount > 0 ? ' · ' : ''}
+                {ezCount > 0 ? `E/Z: ${ezCount}` : ''}
+              </span>
+            )}
+          </div>
           <div className="mw-row">
             <div>
               <div className="metric-label">분자량 (MW)</div>
@@ -192,6 +210,32 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 title={`${grp.description} — 클릭 후 원자/빈 공간에 배치`}
               >
                 {grp.label}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Section 4: MedChem Heterocycle Scaffolds */}
+      <section className="panel-card">
+        <div className="panel-card-header">
+          <span>헤테로고리 스캐폴드 (MedChem)</span>
+          <span className="hint-chip">축합 지원</span>
+        </div>
+        <div className="scaffold-grid">
+          {MEDCHEM_SCAFFOLD_LIST.map((sid) => {
+            const info = RING_TEMPLATES[sid];
+            const active = activeTool === 'ring' && selectedRing === sid;
+            return (
+              <button
+                key={sid}
+                type="button"
+                className={`scaffold-btn ${active ? 'active' : ''}`}
+                onClick={() => onSelectScaffold(sid)}
+                title={`${info.label} — 빈 공간 배치 또는 기존 결합에 축합`}
+              >
+                <RingIcon id={sid} />
+                <span>{info.label.split(' ')[0]}</span>
               </button>
             );
           })}

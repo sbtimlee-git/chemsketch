@@ -1,7 +1,7 @@
 import * as OCL from 'openchemlib';
-import { computeBasicChemistry } from './chemistry';
+import { computeBasicChemistry, expandSuperatoms } from './chemistry';
 import { fromMolfile, toMolfile } from './molfile';
-import { MoleculeGraph, MoleculeProperties } from './types';
+import { MoleculeGraph, MoleculeProperties, StereoLabels } from './types';
 
 export interface ExampleMolecule {
   id: string;
@@ -13,15 +13,81 @@ export interface ExampleMolecule {
 
 export const EXAMPLE_MOLECULES: ExampleMolecule[] = [
   { id: 'aspirin', name: 'Aspirin', koName: '아스피린', smiles: 'CC(=O)Oc1ccccc1C(=O)O', category: 'NSAID' },
+  { id: 's_ibuprofen', name: '(S)-Ibuprofen', koName: '(S)-이부프로펜', smiles: 'CC(C)Cc1ccc([C@H](C)C(=O)O)cc1', category: 'Chiral' },
   { id: 'caffeine', name: 'Caffeine', koName: '카페인', smiles: 'Cn1cnc2c1c(=O)n(C)c(=O)n2C', category: 'Alkaloid' },
-  { id: 'ibuprofen', name: 'Ibuprofen', koName: '이부프로펜', smiles: 'CC(C)Cc1ccc(C(C)C(=O)O)cc1', category: 'NSAID' },
+  { id: 'resveratrol', name: '(E)-Resveratrol', koName: '(E)-레스베라트롤', smiles: 'Oc1ccc(/C=C/c2cc(O)cc(O)c2)cc1', category: 'E/Z Alkene' },
   { id: 'acetaminophen', name: 'Acetaminophen', koName: '아세트아미노펜', smiles: 'CC(=O)Nc1ccc(O)cc1', category: 'Analgesic' },
   { id: 'dopamine', name: 'Dopamine', koName: '도파민', smiles: 'NCCc1ccc(O)c(O)c1', category: 'Neurotransmitter' },
   { id: 'imatinib_core', name: 'Benzimidazole-Amide', koName: '약물 스캐폴드 예시', smiles: 'Cc1ccc(NC(=O)c2ccc(CN3CCN(C)CC3)cc2)cc1', category: 'MedChem' },
 ];
 
+export interface PubChemResult {
+  name: string;
+  smiles: string;
+  formula?: string;
+  cid?: number;
+}
+
 /**
- * Convert a MoleculeGraph to Canonical SMILES using OpenChemLib via V2000 MOLfile.
+ * Look up a compound by name or CAS number via PubChem's public CORS-enabled REST API.
+ */
+export async function fetchPubChemByName(query: string): Promise<PubChemResult> {
+  const cleaned = query.trim();
+  if (!cleaned) {
+    throw new Error('화합물 이름 또는 CAS 번호를 입력해주세요.');
+  }
+  const encoded = encodeURIComponent(cleaned);
+  const url = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encoded}/property/IsomericSMILES,CanonicalSMILES,ConnectivitySMILES,MolecularFormula,Title/JSON`;
+
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch {
+    throw new Error('PubChem 서버에 연결할 수 없습니다. 네트워크 상태를 확인해주세요.');
+  }
+
+  if (!res.ok) {
+    if (res.status === 404) {
+      throw new Error(`PubChem에서 "${cleaned}" 화합물을 찾을 수 없습니다. 영문명(예: Aspirin, Oseltamivir)이나 CAS 번호로 시도해보세요.`);
+    }
+    throw new Error(`PubChem 검색 오류 (HTTP ${res.status})`);
+  }
+
+  const data = (await res.json()) as {
+    PropertyTable?: {
+      Properties?: Array<{
+        CID?: number;
+        IsomericSMILES?: string;
+        CanonicalSMILES?: string;
+        ConnectivitySMILES?: string;
+        SMILES?: string;
+        MolecularFormula?: string;
+        Title?: string;
+      }>;
+    };
+  };
+
+  const prop = data.PropertyTable?.Properties?.[0];
+  const smiles =
+    prop?.IsomericSMILES ||
+    prop?.SMILES ||
+    prop?.CanonicalSMILES ||
+    prop?.ConnectivitySMILES;
+
+  if (!smiles) {
+    throw new Error(`"${cleaned}"의 SMILES 구조를 가져올 수 없습니다.`);
+  }
+
+  return {
+    name: prop?.Title || cleaned,
+    smiles,
+    formula: prop?.MolecularFormula,
+    cid: prop?.CID,
+  };
+}
+
+/**
+ * Convert a MoleculeGraph to Canonical/Isomeric SMILES using OpenChemLib via V2000 MOLfile.
  */
 export function graphToSmiles(graph: MoleculeGraph): string {
   if (graph.atoms.length === 0) return '';
@@ -61,7 +127,6 @@ export function smilesToGraph(
 
 /**
  * Parse MOLfile / SDF via OpenChemLib (handles V2000, V3000, aromatic bond kekulization).
- * Preserves existing 2D coordinates if present, or invents coordinates if all zeros.
  */
 export function importMolOrSdf(
   text: string,
@@ -70,13 +135,11 @@ export function importMolOrSdf(
   const trimmed = text.trim();
   if (!trimmed) throw new Error('빈 MOL/SDF 데이터입니다.');
 
-  // First try OpenChemLib for V3000 & aromatic kekulization robustness
   try {
     const firstRecord = text.split('$$$$')[0];
     const titleLine = firstRecord.replace(/\r\n/g, '\n').split('\n')[0]?.trim();
     const oclMol = OCL.Molecule.fromMolfile(firstRecord);
     if (oclMol.getAllAtoms() > 0) {
-      // Check if coordinates are all zero
       let hasCoords = false;
       for (let i = 0; i < oclMol.getAllAtoms(); i++) {
         if (Math.abs(oclMol.getAtomX(i)) > 1e-4 || Math.abs(oclMol.getAtomY(i)) > 1e-4) {
@@ -110,11 +173,59 @@ export function clean2DLayout(
   oclMol.inventCoordinates();
   const cleanedMol = oclMol.toMolfile();
   const laidOut = fromMolfile(cleanedMol, centerOn);
-  return { ...laidOut, name: graph.name };
+  return { ...laidOut, annotations: graph.annotations, name: graph.name };
 }
 
 /**
- * Compute full real-time properties: basic stoichiometry + canonical SMILES + MedChem descriptors.
+ * Compute IUPAC Cahn-Ingold-Prelog (CIP) stereochemical labels:
+ * - Chiral centers: (R) / (S)
+ * - Stereogenic double bonds: (E) / (Z)
+ */
+export function computeStereoLabels(graph: MoleculeGraph, prebuiltOclMol?: OCL.Molecule): StereoLabels {
+  const atomStereo: Record<string, 'R' | 'S'> = {};
+  const bondStereo: Record<string, 'E' | 'Z'> = {};
+  if (graph.atoms.length === 0) return { atomStereo, bondStereo };
+
+  try {
+    const expanded = expandSuperatoms(graph);
+    const oclMol = prebuiltOclMol ?? OCL.Molecule.fromMolfile(toMolfile(graph));
+    oclMol.ensureHelperArrays(OCL.Molecule.cHelperCIP);
+
+    const originalAtomIds = new Set(graph.atoms.map((a) => a.id));
+    const originalBondIds = new Set(graph.bonds.map((b) => b.id));
+
+    const atomCount = Math.min(expanded.atoms.length, oclMol.getAllAtoms());
+    for (let i = 0; i < atomCount; i++) {
+      const aid = expanded.atoms[i].id;
+      if (!originalAtomIds.has(aid)) continue;
+      const parity = oclMol.getAtomCIPParity(i);
+      if (parity === OCL.Molecule.cAtomCIPParityRorM) {
+        atomStereo[aid] = 'R';
+      } else if (parity === OCL.Molecule.cAtomCIPParitySorP) {
+        atomStereo[aid] = 'S';
+      }
+    }
+
+    const bondCount = Math.min(expanded.bonds.length, oclMol.getAllBonds());
+    for (let i = 0; i < bondCount; i++) {
+      const bond = expanded.bonds[i];
+      if (!originalBondIds.has(bond.id) || bond.order !== 2) continue;
+      const parity = oclMol.getBondCIPParity(i);
+      if (parity === OCL.Molecule.cBondCIPParityEorP) {
+        bondStereo[bond.id] = 'E';
+      } else if (parity === OCL.Molecule.cBondCIPParityZorM) {
+        bondStereo[bond.id] = 'Z';
+      }
+    }
+  } catch {
+    // Gracefully skip stereo labels on incomplete/invalid fragments
+  }
+
+  return { atomStereo, bondStereo };
+}
+
+/**
+ * Compute full real-time properties: stoichiometry + canonical SMILES + MedChem descriptors + CIP stereo.
  */
 export function computeFullProperties(graph: MoleculeGraph): MoleculeProperties {
   const basic = computeBasicChemistry(graph);
@@ -122,6 +233,7 @@ export function computeFullProperties(graph: MoleculeGraph): MoleculeProperties 
     return {
       ...basic,
       smiles: '',
+      stereo: { atomStereo: {}, bondStereo: {} },
     };
   }
 
@@ -132,6 +244,7 @@ export function computeFullProperties(graph: MoleculeGraph): MoleculeProperties 
   let hba: number | undefined;
   let rotatableBonds: number | undefined;
   let lipinskiViolations: number | undefined;
+  let stereo: StereoLabels = { atomStereo: {}, bondStereo: {} };
 
   try {
     const molfile = toMolfile(graph);
@@ -150,6 +263,8 @@ export function computeFullProperties(graph: MoleculeGraph): MoleculeProperties 
     if (hbd > 5) violations++;
     if (hba > 10) violations++;
     lipinskiViolations = violations;
+
+    stereo = computeStereoLabels(graph, oclMol);
   } catch {
     // Graceful fallback if structure is partially invalid while editing
   }
@@ -163,5 +278,6 @@ export function computeFullProperties(graph: MoleculeGraph): MoleculeProperties 
     hba,
     rotatableBonds,
     lipinskiViolations,
+    stereo,
   };
 }

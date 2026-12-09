@@ -2,10 +2,10 @@ import { expandSuperatoms } from './chemistry';
 import { getBondOrderSum } from './elements';
 import { NATIVE_ELEMENT_GROUPS } from './functionalGroups';
 import { findNearestAtom, RingPreview, SNAP_MERGE_RADIUS } from './geometry';
-import { Atom, Bond, BondOrder, BondStereo, MoleculeGraph, Point } from './types';
+import { Atom, Bond, BondOrder, BondStereo, CanvasAnnotation, MoleculeGraph, Point } from './types';
 
 let idSeq = 1;
-export function nextId(prefix: 'a' | 'b'): string {
+export function nextId(prefix: 'a' | 'b' | 'n'): string {
   return `${prefix}_${Date.now().toString(36)}_${idSeq++}`;
 }
 
@@ -423,4 +423,127 @@ export function expandSingleSuperatom(graph: MoleculeGraph, atomId: string): Mol
     ...expanded,
     atoms: expanded.atoms.map((a) => (saved.has(a.id) ? { ...a, superatom: saved.get(a.id) } : a)),
   };
+}
+
+/**
+ * Flip selected atoms horizontally or vertically around their centroid.
+ * Automatically swaps wedge <-> dash stereobonds within the flipped region so 3D stereochemistry is preserved!
+ */
+export function flipAtoms(
+  graph: MoleculeGraph,
+  atomIds: Set<string>,
+  axis: 'horizontal' | 'vertical'
+): MoleculeGraph {
+  if (atomIds.size < 2) return graph;
+  const center = getSelectionCentroid(graph, atomIds);
+  if (!center) return graph;
+
+  const atoms = graph.atoms.map((a) => {
+    if (!atomIds.has(a.id)) return a;
+    if (axis === 'horizontal') {
+      return { ...a, x: center.x - (a.x - center.x) };
+    }
+    return { ...a, y: center.y - (a.y - center.y) };
+  });
+
+  const bonds = graph.bonds.map((b) => {
+    if (!atomIds.has(b.from) || !atomIds.has(b.to)) return b;
+    if (b.stereo === 'wedge') return { ...b, stereo: 'dash' as BondStereo };
+    if (b.stereo === 'dash') return { ...b, stereo: 'wedge' as BondStereo };
+    return b;
+  });
+
+  return { ...graph, atoms, bonds };
+}
+
+/**
+ * Clone a subset of atoms and their internal bonds (for Ctrl+C / Ctrl+V copy-paste),
+ * shifted by `offset` so the pasted copy is clearly visible and ready to drag.
+ */
+export function cloneSelection(
+  graph: MoleculeGraph,
+  sourceAtoms: Atom[],
+  sourceBonds: Bond[],
+  offset: Point = { x: 32, y: 32 }
+): { graph: MoleculeGraph; pastedAtomIds: Set<string>; pastedBondIds: Set<string> } {
+  if (sourceAtoms.length === 0) {
+    return { graph, pastedAtomIds: new Set(), pastedBondIds: new Set() };
+  }
+  const idMap = new Map<string, string>();
+  const newAtoms: Atom[] = [];
+  const pastedAtomIds = new Set<string>();
+
+  for (const a of sourceAtoms) {
+    const nid = nextId('a');
+    idMap.set(a.id, nid);
+    pastedAtomIds.add(nid);
+    newAtoms.push({
+      ...a,
+      id: nid,
+      x: a.x + offset.x,
+      y: a.y + offset.y,
+    });
+  }
+
+  const newBonds: Bond[] = [];
+  const pastedBondIds = new Set<string>();
+  for (const b of sourceBonds) {
+    const nf = idMap.get(b.from);
+    const nt = idMap.get(b.to);
+    if (!nf || !nt) continue;
+    const bid = nextId('b');
+    pastedBondIds.add(bid);
+    newBonds.push({ ...b, id: bid, from: nf, to: nt });
+  }
+
+  return {
+    graph: {
+      ...graph,
+      atoms: [...graph.atoms, ...newAtoms],
+      bonds: [...graph.bonds, ...newBonds],
+    },
+    pastedAtomIds,
+    pastedBondIds,
+  };
+}
+
+export function addAnnotation(graph: MoleculeGraph, ann: CanvasAnnotation): MoleculeGraph {
+  return {
+    ...graph,
+    annotations: [...(graph.annotations ?? []), ann],
+  };
+}
+
+export function updateAnnotation(
+  graph: MoleculeGraph,
+  annId: string,
+  updater: (ann: CanvasAnnotation) => CanvasAnnotation
+): MoleculeGraph {
+  const list = graph.annotations ?? [];
+  return {
+    ...graph,
+    annotations: list.map((a) => (a.id === annId ? updater(a) : a)),
+  };
+}
+
+export function deleteAnnotation(graph: MoleculeGraph, annId: string): MoleculeGraph {
+  const list = graph.annotations ?? [];
+  return {
+    ...graph,
+    annotations: list.filter((a) => a.id !== annId),
+  };
+}
+
+export function translateAnnotation(
+  graph: MoleculeGraph,
+  annId: string,
+  dx: number,
+  dy: number
+): MoleculeGraph {
+  return updateAnnotation(graph, annId, (ann) => {
+    if (ann.type === 'arrow') {
+      return { ...ann, x1: ann.x1 + dx, y1: ann.y1 + dy, x2: ann.x2 + dx, y2: ann.y2 + dy };
+    }
+    return { ...ann, x: ann.x + dx, y: ann.y + dy };
+  });
 }

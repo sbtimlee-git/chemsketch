@@ -7,24 +7,24 @@ ChemDraw 스타일의 독립 실행형 웹 화학 구조 드로잉 프로그램�
 
 ## 주요 기능
 
-- **스마트 탄소 결합선 그리기**:
-  - 단일(`1`), 이중(`2`), 삼중(`3`), Wedge(`W`), Dash(`D`) 입체 결합 및 지그재그 탄소 사슬(`K`)
-  - 기존 원자 클릭 시 **120° 자동 지그재그 연장**, 드래그 시 **15° 각도 스냅** 및 기존 원자 자동 자석 스냅(고리 닫기)
-  - 고리 내부 이중결합 자동 안쪽 정렬
+- **스마트 탄소 결합선 & 입체화학 그리기**:
+  - 단일(`1`), 이중(`2`, 인접 결합 연속 선 스타일), 삼중(`3`, 단일결합에서 180° 직선 연장), Wedge(`W`), Dash(`D`) 입체 결합 및 지그재그 탄소 사슬(`K`)
+  - 기존 원자 클릭 시 **120° 자동 지그재그 연장**, 드래그 시 **15° 각도 스냅** 및 기존 원자 자석 스냅(고리 닫기)
+  - **IUPAC CIP 입체화학 자동 판별**: 카이랄 중심 `(R)`/`(S)` 및 이중결합 `(E)`/`(Z)` 실시간 표시 토글
 - **원자 및 작용기(Superatom) 표시**:
-  - `C, N, O, S, P, F, Cl, Br, I, B, Si, H` 팔레트 + **원자 호버 후 키보드 단축키**로 즉시 치환(`O, N, S, F, P, C, B, I, H, L(Cl), R(Br)`)
-  - 형식 전하(`+` / `−`) 및 암묵적 수소 자동 계산 (좌/우 결합 방향에 따라 `OH` / `HO` 자동 정렬)
-  - `-OH`, `-NH₂`, `-COOH`, `-CHO`, `-CN`, `-NO₂`, `-OMe`, `-OEt`, `-CF₃`, `-CONH₂`, `-Ac`, `-NHAc`, `-SO₃H`, `-Ph`, `-Boc`, `-t-Bu`, `-PO₃H₂`, `-Me` 작용기 지원 (분자량·SMILES·MOL 내보내기 시 자동 화학 확장, 더블클릭으로 캔버스 위에서 바로 펼치기 가능)
-- **고리(Cyclic) 템플릿 1-클릭 배치 & 축합**:
-  - 3~8원 고리, Benzene, Pyridine, Naphthalene 제공
-  - 빈 공간 클릭(배치), **기존 결합선 위 클릭(축합 고리 자동 접합)**, 기존 원자 위 클릭(꼭짓점 결합) 실시간 고스트 프리뷰
-- **실시간 분자량 & MedChem 물성 계산**:
-  - 분자식(Hill 표기법), 분자량(IUPAC MW), 정확 질량(Exact Mass), 원자가 초과 경고
-  - `cLogP`, `TPSA`, `HBD/HBA`, Lipinski Rule of 5 체크 및 Canonical SMILES 실시간 생성
-- **불러오기 / 내보내기**:
-  - Import: SMILES(2D 자동 좌표 배치), MDL MOLfile(V2000/V3000), SDF, ChemSketch JSON
-  - Export: SMILES(`.smi`), MOLfile V2000(`.mol`), SDF(`.sdf`), SVG 벡터, PNG 고해상도(3x), JSON
-  - OpenChemLib 기반 **2D 자동 좌표 정리(Clean 2D)**
+  - `C, N, O, S, P, F, Cl, Br, I, B, Si, H` 팔레트 + 원자 호버 키보드 즉시 치환, 숨겨진 탄소에 `C` 재입력 시 명시적 `CH₃/CH₂/CH/C` 표기 토글
+  - 편집 시 원자가 기반 수소(H) 개수 자동 조정 (`NH₂ → NH → N`, `OH → O`, `CHO → CO`, `NHAc → NAc`) 및 원소/작용기 제거 시 카본체인 유지
+  - 18종 작용기 프리셋 지원 (분자량·SMILES·MOL 내보내기 시 자동 화학 확장, 더블클릭으로 개별 원자 펼치기)
+- **고리 & 의약화학(MedChem) 스캐폴드 템플릿**:
+  - 기본 고리 9종(3~8원 고리, Benzene, Pyridine, Naphthalene) + **헤테로고리 스캐폴드 10종**(Piperidine, Piperazine, Morpholine, Pyrrolidine, THF, Imidazole, Pyrazole, Thiazole, Indole, Quinoline)
+  - 빈 공간 배치, 기존 결합 축합, 기존 원자 꼭짓점 결합 실시간 고스트 프리뷰
+- **편집 생산성 & 반응식 주석**:
+  - 캔버스 우클릭 지우개 ↔ 단일결합 토글, 선택 영역 드래그 회전 / 30° 회전 / 좌우·상하 반전(Wedge↔Dash 입체 자동 보정)
+  - `Ctrl+C` / `Ctrl+V` 복사·붙여넣기, `Ctrl+A` 전체 선택, `localStorage` 자동 저장 및 복구
+  - 반응 화살표(`→`, 더블클릭으로 위/아래 반응 조건 입력), `+` 기호, 텍스트 주석(SVG/PNG 내보내기 포함)
+- **실시간 분자량·MedChem 물성 & 불러오기/내보내기**:
+  - Hill 분자식, 분자량(MW), 정확 질량(Exact Mass), `cLogP`, `TPSA`, `HBD/HBA`, Lipinski Rule of 5, Canonical SMILES
+  - **PubChem 실시간 화합물 이름/CAS 검색**, SMILES(2D 자동 배치), MOL/SDF, JSON 불러오기 + SMILES/MOL/SDF/SVG/PNG(3x)/공유 링크 복사 내보내기
 
 ## 실행 및 빌드
 

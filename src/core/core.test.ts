@@ -3,16 +3,19 @@ import { clean2DLayout, computeFullProperties, graphToSmiles, smilesToGraph } fr
 import { computeBasicChemistry, expandSuperatoms } from './chemistry';
 import { computeOptimalSproutAngle, computeRingPlacement } from './geometry';
 import {
+  addAnnotation,
   addOrUpdateBond,
   applyRingPreview,
+  cloneSelection,
   cycleOrSetBond,
   eraseAtomSmart,
+  flipAtoms,
   rotateAtoms,
   setAtomElement,
   setAtomSuperatom,
 } from './graphOps';
 import { fromMolfile, toMolfile, toSdf } from './molfile';
-import { computeBondPrimitives, getAtomRenderLabel } from './svgExport';
+import { computeBondPrimitives, exportToSvgString, getAtomRenderLabel } from './svgExport';
 import { MoleculeGraph } from './types';
 
 describe('ChemSketch Core Chemistry Engine', () => {
@@ -344,5 +347,96 @@ describe('ChemSketch Core Chemistry Engine', () => {
     const prim = computeBondPrimitives(chain.bonds[0], chain.atoms[0], chain.atoms[1], l0, l1, new Map(), chain);
     // Horizontal bond stops cleanly before the left edge of COOH (x < 60 - l1.width/2)
     expect(prim.lines[0].x2).toBeLessThan(60 - l1.width / 2);
+  });
+
+  it('computes accurate IUPAC CIP (R)/(S) and (E)/(Z) stereochemical labels via OpenChemLib', () => {
+    const sIbuprofen = smilesToGraph('CC(C)Cc1ccc([C@H](C)C(=O)O)cc1', '(S)-Ibuprofen');
+    const ibuProps = computeFullProperties(sIbuprofen);
+    expect(Object.values(ibuProps.stereo.atomStereo)).toContain('S');
+
+    const rIbuprofen = smilesToGraph('CC(C)Cc1ccc([C@@H](C)C(=O)O)cc1', '(R)-Ibuprofen');
+    const rProps = computeFullProperties(rIbuprofen);
+    expect(Object.values(rProps.stereo.atomStereo)).toContain('R');
+
+    const eResveratrol = smilesToGraph('Oc1ccc(/C=C/c2cc(O)cc(O)c2)cc1', '(E)-Resveratrol');
+    const resProps = computeFullProperties(eResveratrol);
+    expect(Object.values(resProps.stereo.bondStereo)).toContain('E');
+  });
+
+  it('places MedChem heterocycle and bicyclic scaffolds with exact chemical stoichiometry', () => {
+    const empty: MoleculeGraph = { atoms: [], bonds: [] };
+
+    const indole = applyRingPreview(empty, computeRingPlacement('indole', { x: 200, y: 200 }, empty));
+    const indProps = computeBasicChemistry(indole);
+    expect(indProps.formula).toBe('C₈H₇N');
+    expect(indProps.ringCount).toBe(2);
+    expect(indProps.valenceWarnings).toHaveLength(0);
+
+    const morpholine = applyRingPreview(empty, computeRingPlacement('morpholine', { x: 200, y: 200 }, empty));
+    const morProps = computeBasicChemistry(morpholine);
+    expect(morProps.formula).toBe('C₄H₉NO');
+    expect(morProps.ringCount).toBe(1);
+    expect(morProps.valenceWarnings).toHaveLength(0);
+
+    const quinoline = applyRingPreview(empty, computeRingPlacement('quinoline', { x: 200, y: 200 }, empty));
+    const quinProps = computeBasicChemistry(quinoline);
+    expect(quinProps.formula).toBe('C₉H₇N');
+    expect(quinProps.ringCount).toBe(2);
+    expect(quinProps.valenceWarnings).toHaveLength(0);
+
+    const thiazole = applyRingPreview(empty, computeRingPlacement('thiazole', { x: 200, y: 200 }, empty));
+    const thzProps = computeBasicChemistry(thiazole);
+    expect(thzProps.formula).toBe('C₃H₃NS');
+    expect(thzProps.ringCount).toBe(1);
+    expect(thzProps.valenceWarnings).toHaveLength(0);
+  });
+
+  it('flips selected region while inverting wedge<->dash bonds and clones selection for copy-paste', () => {
+    const graph: MoleculeGraph = {
+      atoms: [
+        { id: 'a1', element: 'C', x: 100, y: 100, charge: 0 },
+        { id: 'a2', element: 'O', x: 146, y: 100, charge: 0 },
+      ],
+      bonds: [{ id: 'b1', from: 'a1', to: 'a2', order: 1, stereo: 'wedge' }],
+    };
+
+    const flipped = flipAtoms(graph, new Set(['a1', 'a2']), 'horizontal');
+    expect(flipped.atoms[0].x).toBeCloseTo(146, 5);
+    expect(flipped.atoms[1].x).toBeCloseTo(100, 5);
+    expect(flipped.bonds[0].stereo).toBe('dash');
+
+    const { graph: pasted, pastedAtomIds, pastedBondIds } = cloneSelection(
+      graph,
+      graph.atoms,
+      graph.bonds,
+      { x: 40, y: 20 }
+    );
+    expect(pasted.atoms).toHaveLength(4);
+    expect(pasted.bonds).toHaveLength(2);
+    expect(pastedAtomIds.size).toBe(2);
+    expect(pastedBondIds.size).toBe(1);
+  });
+
+  it('exports reaction arrows, reagent conditions, text notes, and stereo labels to SVG', () => {
+    let g = smilesToGraph('CC(C)Cc1ccc([C@H](C)C(=O)O)cc1', '(S)-Ibuprofen');
+    g = addAnnotation(g, {
+      id: 'n1',
+      type: 'arrow',
+      x1: 500,
+      y1: 280,
+      x2: 590,
+      y2: 280,
+      labelAbove: 'Pd/C, H₂',
+      labelBelow: 'EtOH, rt',
+    });
+    g = addAnnotation(g, { id: 'n2', type: 'plus', x: 470, y: 280 });
+    g = addAnnotation(g, { id: 'n3', type: 'text', x: 545, y: 330, text: '92% yield' });
+
+    const props = computeFullProperties(g);
+    const svg = exportToSvgString(g, { stereoLabels: props.stereo });
+    expect(svg).toContain('Pd/C, H₂');
+    expect(svg).toContain('EtOH, rt');
+    expect(svg).toContain('92% yield');
+    expect(svg).toContain('(S)');
   });
 });
