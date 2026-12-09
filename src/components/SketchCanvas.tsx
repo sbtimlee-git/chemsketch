@@ -834,7 +834,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             if (!a1 || !a2) return null;
             const l1 = atomLabels.get(a1.id)!;
             const l2 = atomLabels.get(a2.id)!;
-            const prim = computeBondPrimitives(bond, a1, a2, l1.visible, l2.visible, ringCentroids);
+            const prim = computeBondPrimitives(bond, a1, a2, l1, l2, ringCentroids, displayGraph);
             const isHovered = hoveredBondId === bond.id;
             const isSelected = selectedBondIds.has(bond.id);
             const highlightColor = activeTool === 'erase' ? '#ef4444' : '#3b82f6';
@@ -872,67 +872,101 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             );
           })}
 
-          {/* 2. Render Atoms (Highlights, Valence Warnings, and Labels) */}
+          {/* 2. Render Atoms (Pill/Circle Masks, Valence Warnings, Highlights, and Crisp Labels) */}
           {displayGraph.atoms.map((atom) => {
             const lbl = atomLabels.get(atom.id)!;
             const isHovered = hoveredAtomId === atom.id;
             const isSelected = selectedAtomIds.has(atom.id);
             const hasWarning = warningAtomSet.has(atom.id);
             const haloColor = activeTool === 'erase' ? '#ef4444' : '#2563eb';
-            const estW = lbl.visible ? Math.max(16, lbl.text.length * 8.6 + 6) : 0;
+            const pillW = lbl.width + 6;
+            const pillH = lbl.height + 4;
 
             return (
               <g key={atom.id}>
-                {hasWarning && (
-                  <circle
-                    cx={atom.x}
-                    cy={atom.y}
-                    r={13}
-                    fill="#fef2f2"
-                    stroke="#ef4444"
-                    strokeWidth={1.6}
-                    strokeDasharray="3 2"
-                  />
-                )}
-                {(isHovered || isSelected) && (
-                  <circle
-                    cx={atom.x}
-                    cy={atom.y}
-                    r={isSelected ? 12 : 10}
-                    fill={haloColor}
-                    opacity={isSelected ? 0.2 : 0.16}
-                    stroke={haloColor}
-                    strokeWidth={isSelected ? 1.4 : 0}
-                  />
-                )}
+                {/* White label backing drawn FIRST so halos/warnings are never sliced by opaque text masks */}
                 {lbl.visible && (
-                  <>
+                  <rect
+                    x={atom.x - lbl.width / 2}
+                    y={atom.y - lbl.height / 2}
+                    width={lbl.width}
+                    height={lbl.height}
+                    rx={6}
+                    fill="#ffffff"
+                  />
+                )}
+
+                {/* Valence warning: clean pill for labeled atoms, compact circle for hidden skeletal carbons */}
+                {hasWarning &&
+                  (lbl.visible ? (
                     <rect
-                      x={atom.x - estW / 2}
-                      y={atom.y - 9.5}
-                      width={estW}
-                      height={19}
-                      rx={4}
-                      fill="#ffffff"
+                      x={atom.x - pillW / 2}
+                      y={atom.y - pillH / 2}
+                      width={pillW}
+                      height={pillH}
+                      rx={pillH / 2}
+                      fill="#fef2f2"
+                      stroke="#ef4444"
+                      strokeWidth={1.5}
+                      strokeDasharray="3 2"
                     />
-                    <text
-                      x={atom.x}
-                      y={atom.y + 5}
-                      textAnchor="middle"
-                      fontFamily="Inter, system-ui, -apple-system, sans-serif"
-                      fontSize="14.5"
-                      fontWeight="650"
-                      fill={lbl.color}
-                      style={{ userSelect: 'none', pointerEvents: 'none' }}
-                    >
-                      {lbl.text}
-                      {lbl.chargeText && (
-                        <tspan dy="-6" fontSize="10" fontWeight="700">
-                          {lbl.chargeText}
-                        </tspan>
-                      )}
-                    </text>
-                  </>
+                  ) : (
+                    <circle
+                      cx={atom.x}
+                      cy={atom.y}
+                      r={11}
+                      fill="#fef2f2"
+                      stroke="#ef4444"
+                      strokeWidth={1.5}
+                      strokeDasharray="3 2"
+                    />
+                  ))}
+
+                {/* Hover / Selection highlight: matching pill for labeled atoms, circle for skeletal vertices */}
+                {(isHovered || isSelected) &&
+                  (lbl.visible ? (
+                    <rect
+                      x={atom.x - pillW / 2}
+                      y={atom.y - pillH / 2}
+                      width={pillW}
+                      height={pillH}
+                      rx={pillH / 2}
+                      fill={haloColor}
+                      fillOpacity={isSelected ? 0.18 : 0.14}
+                      stroke={haloColor}
+                      strokeWidth={isSelected ? 1.4 : 0}
+                    />
+                  ) : (
+                    <circle
+                      cx={atom.x}
+                      cy={atom.y}
+                      r={isSelected ? 11 : 9.5}
+                      fill={haloColor}
+                      fillOpacity={isSelected ? 0.2 : 0.16}
+                      stroke={haloColor}
+                      strokeWidth={isSelected ? 1.4 : 0}
+                    />
+                  ))}
+
+                {/* Crisp atom / functional group label always rendered ON TOP */}
+                {lbl.visible && (
+                  <text
+                    x={atom.x}
+                    y={atom.y + 5}
+                    textAnchor="middle"
+                    fontFamily="Inter, system-ui, -apple-system, sans-serif"
+                    fontSize="14.5"
+                    fontWeight="650"
+                    fill={lbl.color}
+                    style={{ userSelect: 'none', pointerEvents: 'none' }}
+                  >
+                    {lbl.text}
+                    {lbl.chargeText && (
+                      <tspan dy="-6" fontSize="10" fontWeight="700">
+                        {lbl.chargeText}
+                      </tspan>
+                    )}
+                  </text>
                 )}
               </g>
             );

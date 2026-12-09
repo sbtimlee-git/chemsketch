@@ -8,9 +8,33 @@ export interface RenderAtomLabel {
   chargeText: string;
   color: string;
   visible: boolean;
+  /** Estimated pill box width in SVG world units for clean bond clipping & halos */
+  width: number;
+  /** Estimated pill box height in SVG world units */
+  height: number;
 }
 
 const ISOLATED_H_FIRST_ELEMENTS = new Set(['O', 'S', 'Se', 'F', 'Cl', 'Br', 'I']);
+
+export function estimateLabelSize(text: string, chargeText: string): { width: number; height: number } {
+  if (!text) return { width: 0, height: 0 };
+  let rawW = 0;
+  for (const ch of text) {
+    if ('WMOGQ'.includes(ch)) rawW += 10.2;
+    else if (ch >= 'A' && ch <= 'Z') rawW += 9.0;
+    else if ('iltfr-'.includes(ch)) rawW += 5.2;
+    else if (ch >= 'a' && ch <= 'z') rawW += 7.6;
+    else if ('₀₁₂₃₄₅₆₇₈₉'.includes(ch)) rawW += 6.4;
+    else rawW += 8.2;
+  }
+  if (chargeText) {
+    rawW += chargeText.length * 6.5;
+  }
+  return {
+    width: Math.max(16, Math.ceil(rawW + 6)),
+    height: 19,
+  };
+}
 
 export function getAtomRenderLabel(
   atom: Atom,
@@ -23,11 +47,15 @@ export function getAtomRenderLabel(
     const extBondOrder = getBondOrderSum(atom.id, graph.bonds);
     const dyn = getDynamicSuperatomLabel(atom.superatom, extBondOrder, left);
     const color = useCpkColors ? getElementInfo(def.colorElement).cpkColor : '#0f172a';
+    const chargeText = formatCharge(atom.charge);
+    const size = dyn.visible ? estimateLabelSize(dyn.text, chargeText) : { width: 0, height: 0 };
     return {
       text: dyn.text,
-      chargeText: formatCharge(atom.charge),
+      chargeText,
       color,
       visible: dyn.visible,
+      width: size.width,
+      height: size.height,
     };
   }
 
@@ -37,7 +65,7 @@ export function getAtomRenderLabel(
 
   // Standard skeletal rule: hide Carbon unless isolated, formally charged, or explicitly toggled via showLabel
   if (atom.element === 'C' && degree > 0 && atom.charge === 0 && !atom.showLabel) {
-    return { text: '', chargeText: '', color: '#0f172a', visible: false };
+    return { text: '', chargeText: '', color: '#0f172a', visible: false, width: 0, height: 0 };
   }
 
   const info = getElementInfo(atom.element);
@@ -48,23 +76,27 @@ export function getAtomRenderLabel(
       ? ISOLATED_H_FIRST_ELEMENTS.has(atom.element)
       : shouldPutHydrogensOnLeft(atom, graph);
   const text = hPart && left ? `${hPart}${atom.element}` : `${atom.element}${hPart}`;
+  const size = estimateLabelSize(text, chargeText);
 
   return {
     text,
     chargeText,
     color,
     visible: true,
+    width: size.width,
+    height: size.height,
   };
 }
 
 /**
- * Compute clipped endpoints so bond lines stop cleanly at visible atom labels without overlapping text.
+ * Compute exact ray-box clipped endpoints so bond lines stop neatly at the outer border
+ * of both single-character ('O', 'N') and multi-character ('COOH', 'NH₂', 'CONH₂') labels.
  */
 export function computeClippedBondCoords(
   a1: Atom,
   a2: Atom,
-  l1Visible: boolean,
-  l2Visible: boolean
+  l1: RenderAtomLabel,
+  l2: RenderAtomLabel
 ): { x1: number; y1: number; x2: number; y2: number; ux: number; uy: number; len: number } {
   const dx = a2.x - a1.x;
   const dy = a2.y - a1.y;
@@ -72,8 +104,17 @@ export function computeClippedBondCoords(
   const ux = dx / len;
   const uy = dy / len;
 
-  const pad1 = l1Visible ? Math.min(11, len * 0.35) : 0;
-  const pad2 = l2Visible ? Math.min(11, len * 0.35) : 0;
+  const boxPad = (lbl: RenderAtomLabel): number => {
+    if (!lbl.visible) return 0;
+    const halfW = lbl.width / 2 + 1.5;
+    const halfH = lbl.height / 2 + 1.0;
+    const tx = Math.abs(ux) > 1e-4 ? halfW / Math.abs(ux) : Infinity;
+    const ty = Math.abs(uy) > 1e-4 ? halfH / Math.abs(uy) : Infinity;
+    return Math.min(tx, ty, len * 0.44);
+  };
+
+  const pad1 = boxPad(l1);
+  const pad2 = boxPad(l2);
 
   return {
     x1: a1.x + ux * pad1,
@@ -95,11 +136,12 @@ export function computeBondPrimitives(
   bond: Bond,
   a1: Atom,
   a2: Atom,
-  l1Visible: boolean,
-  l2Visible: boolean,
-  ringCentroids: Map<string, { x: number; y: number }>
+  l1: RenderAtomLabel,
+  l2: RenderAtomLabel,
+  ringCentroids: Map<string, { x: number; y: number }>,
+  graph?: MoleculeGraph
 ): BondDrawPrimitives {
-  const { x1, y1, x2, y2, ux, uy, len } = computeClippedBondCoords(a1, a2, l1Visible, l2Visible);
+  const { x1, y1, x2, y2, ux, uy, len } = computeClippedBondCoords(a1, a2, l1, l2);
   const nx = -uy;
   const ny = ux;
 
@@ -133,32 +175,80 @@ export function computeBondPrimitives(
   if (bond.order === 2) {
     const centroid = ringCentroids.get(bond.id);
     if (centroid) {
-      // Inner bond offset toward ring centroid & shortened slightly for ChemDraw look
+      // Ring double bond: continuous main bond + shortened inner parallel bond toward ring centroid
       const midX = (a1.x + a2.x) / 2;
       const midY = (a1.y + a2.y) / 2;
       const dot = (centroid.x - midX) * nx + (centroid.y - midY) * ny;
       const sign = dot >= 0 ? 1 : -1;
-      const offset = 5.2 * sign;
-      const shorten = Math.min(6.5, len * 0.16);
+      const offset = 5.0 * sign;
+      const shorten1 = l1.visible ? 0 : Math.min(6.2, len * 0.16);
+      const shorten2 = l2.visible ? 0 : Math.min(6.2, len * 0.16);
       return {
         lines: [
           { x1, y1, x2, y2 },
           {
-            x1: x1 + ux * shorten + nx * offset,
-            y1: y1 + uy * shorten + ny * offset,
-            x2: x2 - ux * shorten + nx * offset,
-            y2: y2 - uy * shorten + ny * offset,
+            x1: x1 + ux * shorten1 + nx * offset,
+            y1: y1 + uy * shorten1 + ny * offset,
+            x2: x2 - ux * shorten2 + nx * offset,
+            y2: y2 - uy * shorten2 + ny * offset,
           },
         ],
       };
     }
 
-    // Acyclic double bond: symmetrical offset
-    const offset = 2.8;
+    // Acyclic double bond: continuous main line connecting directly to vertices + side-offset parallel line
+    let dotSum = 0;
+    const nbs1: Atom[] = [];
+    const nbs2: Atom[] = [];
+
+    if (graph) {
+      const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
+      for (const b of graph.bonds) {
+        if (b.id === bond.id) continue;
+        if (b.from === a1.id || b.to === a1.id) {
+          const nb = atomMap.get(b.from === a1.id ? b.to : b.from);
+          if (nb) {
+            nbs1.push(nb);
+            dotSum += (nb.x - a1.x) * nx + (nb.y - a1.y) * ny;
+          }
+        }
+        if (b.from === a2.id || b.to === a2.id) {
+          const nb = atomMap.get(b.from === a2.id ? b.to : b.from);
+          if (nb) {
+            nbs2.push(nb);
+            dotSum += (nb.x - a2.x) * nx + (nb.y - a2.y) * ny;
+          }
+        }
+      }
+    }
+
+    // Place secondary bond inside the 120° bend (same side as adjacent neighbors);
+    // fall back to consistent upward/left side when symmetric or isolated.
+    let sign: 1 | -1;
+    if (Math.abs(dotSum) > 1.5) {
+      sign = dotSum > 0 ? 1 : -1;
+    } else if (Math.abs(ny) > 0.15) {
+      sign = ny < 0 ? 1 : -1;
+    } else {
+      sign = nx < 0 ? 1 : -1;
+    }
+
+    const offset = 5.0 * sign;
+    const hasSameSide1 = nbs1.some((nb) => ((nb.x - a1.x) * nx + (nb.y - a1.y) * ny) * sign > 1.5);
+    const hasSameSide2 = nbs2.some((nb) => ((nb.x - a2.x) * nx + (nb.y - a2.y) * ny) * sign > 1.5);
+
+    const shorten1 = !l1.visible && hasSameSide1 ? Math.min(6.0, len * 0.16) : 0;
+    const shorten2 = !l2.visible && hasSameSide2 ? Math.min(6.0, len * 0.16) : 0;
+
     return {
       lines: [
-        { x1: x1 + nx * offset, y1: y1 + ny * offset, x2: x2 + nx * offset, y2: y2 + ny * offset },
-        { x1: x1 - nx * offset, y1: y1 - ny * offset, x2: x2 - nx * offset, y2: y2 - ny * offset },
+        { x1, y1, x2, y2 },
+        {
+          x1: x1 + ux * shorten1 + nx * offset,
+          y1: y1 + uy * shorten1 + ny * offset,
+          x2: x2 - ux * shorten2 + nx * offset,
+          y2: y2 - uy * shorten2 + ny * offset,
+        },
       ],
     };
   }
@@ -227,7 +317,7 @@ export function exportToSvgString(
     if (!a1 || !a2) continue;
     const l1 = labels.get(a1.id)!;
     const l2 = labels.get(a2.id)!;
-    const prim = computeBondPrimitives(b, a1, a2, l1.visible, l2.visible, ringCentroids);
+    const prim = computeBondPrimitives(b, a1, a2, l1, l2, ringCentroids, graph);
     if (prim.wedgePolygon) {
       bondParts.push(`<polygon points="${prim.wedgePolygon}" fill="#0f172a" />`);
     }
@@ -242,9 +332,8 @@ export function exportToSvgString(
   for (const a of graph.atoms) {
     const lbl = labels.get(a.id)!;
     if (!lbl.visible) continue;
-    const estW = Math.max(14, lbl.text.length * 8.5 + 4);
     atomParts.push(
-      `<rect x="${(a.x - estW / 2).toFixed(2)}" y="${(a.y - 9).toFixed(2)}" width="${estW.toFixed(2)}" height="18" rx="4" fill="${transparent ? 'none' : '#ffffff'}" />`,
+      `<rect x="${(a.x - lbl.width / 2).toFixed(2)}" y="${(a.y - lbl.height / 2).toFixed(2)}" width="${lbl.width.toFixed(2)}" height="${lbl.height.toFixed(2)}" rx="6" fill="${transparent ? 'none' : '#ffffff'}" />`,
       `<text x="${a.x.toFixed(2)}" y="${(a.y + 5).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, Helvetica, sans-serif" font-size="14" font-weight="600" fill="${lbl.color}">${escapeXml(lbl.text)}${
         lbl.chargeText ? `<tspan dy="-6" font-size="10">${escapeXml(lbl.chargeText)}</tspan>` : ''
       }</text>`

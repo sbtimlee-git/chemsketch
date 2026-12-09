@@ -12,7 +12,7 @@ import {
   setAtomSuperatom,
 } from './graphOps';
 import { fromMolfile, toMolfile, toSdf } from './molfile';
-import { getAtomRenderLabel } from './svgExport';
+import { computeBondPrimitives, getAtomRenderLabel } from './svgExport';
 import { MoleculeGraph } from './types';
 
 describe('ChemSketch Core Chemistry Engine', () => {
@@ -290,5 +290,59 @@ describe('ChemSketch Core Chemistry Engine', () => {
     const deletedCarbon = eraseAtomSmart(erasedCooh, 'c2');
     expect(deletedCarbon.atoms).toHaveLength(2);
     expect(deletedCarbon.bonds).toHaveLength(1);
+  });
+
+  it('draws acyclic double bonds with a continuous primary line connecting to adjacent vertices', () => {
+    // Propene zig-zag: c0(0, 23) - c1(40, 0) = c2(80, 23)
+    const propene: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 0, y: 23, charge: 0 },
+        { id: 'c1', element: 'C', x: 40, y: 0, charge: 0 },
+        { id: 'c2', element: 'C', x: 80, y: 23, charge: 0 },
+      ],
+      bonds: [
+        { id: 'b1', from: 'c0', to: 'c1', order: 1, stereo: 'none' },
+        { id: 'b2', from: 'c1', to: 'c2', order: 2, stereo: 'none' },
+      ],
+    };
+
+    const l1 = getAtomRenderLabel(propene.atoms[1], propene, true);
+    const l2 = getAtomRenderLabel(propene.atoms[2], propene, true);
+    const prim = computeBondPrimitives(
+      propene.bonds[1],
+      propene.atoms[1],
+      propene.atoms[2],
+      l1,
+      l2,
+      new Map(),
+      propene
+    );
+
+    expect(prim.lines).toHaveLength(2);
+    // Primary line connects directly to c1(40,0) and c2(80,23) with zero offset step
+    expect(prim.lines[0].x1).toBeCloseTo(40, 5);
+    expect(prim.lines[0].y1).toBeCloseTo(0, 5);
+    expect(prim.lines[0].x2).toBeCloseTo(80, 5);
+    expect(prim.lines[0].y2).toBeCloseTo(23, 5);
+    // Secondary line is offset inside the 120° bend (below the main line -> larger y)
+    expect(prim.lines[1].y1).toBeGreaterThan(prim.lines[0].y1);
+  });
+
+  it('computes accurate wider pill dimensions for multi-character labels so bonds clip outside text', () => {
+    const chain: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 0, y: 0, charge: 0 },
+        { id: 'g1', element: 'C', x: 60, y: 0, charge: 0, superatom: 'COOH' },
+      ],
+      bonds: [{ id: 'b1', from: 'c0', to: 'g1', order: 1, stereo: 'none' }],
+    };
+    const l0 = getAtomRenderLabel(chain.atoms[0], chain, true);
+    const l1 = getAtomRenderLabel(chain.atoms[1], chain, true);
+    expect(l1.text).toBe('COOH');
+    expect(l1.width).toBeGreaterThan(36);
+
+    const prim = computeBondPrimitives(chain.bonds[0], chain.atoms[0], chain.atoms[1], l0, l1, new Map(), chain);
+    // Horizontal bond stops cleanly before the left edge of COOH (x < 60 - l1.width/2)
+    expect(prim.lines[0].x2).toBeLessThan(60 - l1.width / 2);
   });
 });
