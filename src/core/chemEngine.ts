@@ -86,15 +86,178 @@ export async function fetchPubChemByName(query: string): Promise<PubChemResult> 
   };
 }
 
+export interface IupacLookupResult {
+  iupacName: string;
+  title?: string;
+  cid?: number;
+  source: 'PubChem' | 'NCI CACTUS';
+}
+
+export interface CasLookupResult {
+  casNumbers: string[];
+  cid?: number;
+  pubchemUrl?: string;
+}
+
 /**
- * Convert a MoleculeGraph to Canonical/Isomeric SMILES using OpenChemLib via V2000 MOLfile.
+ * Validate official CAS Registry Number format (XX-XX-X up to XXXXXXX-XX-X) and check digit.
+ */
+export function isValidCasNumber(value: string): boolean {
+  const s = value.trim();
+  if (!/^\d{2,7}-\d{2}-\d$/.test(s)) return false;
+  const digits = s.replace(/-/g, '');
+  const check = Number(digits[digits.length - 1]);
+  let sum = 0;
+  for (let i = 0; i < digits.length - 1; i++) {
+    sum += Number(digits[digits.length - 2 - i]) * (i + 1);
+  }
+  return sum % 10 === check;
+}
+
+/**
+ * Generate IUPAC name for a drawn molecule's isomeric SMILES.
+ * Uses PubChem first (exact chiral match + CID), falling back to NCI CACTUS algorithmic naming for novel structures.
+ */
+export async function fetchIupacNameForSmiles(smiles: string): Promise<IupacLookupResult> {
+  const cleaned = smiles.trim();
+  if (!cleaned) {
+    throw new Error('구조가 비어 있습니다.');
+  }
+
+  // 1. PubChem POST SMILES -> IUPACName, Title, CID
+  try {
+    const res = await fetch(
+      'https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/property/IUPACName,Title/JSON',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `smiles=${encodeURIComponent(cleaned)}`,
+      }
+    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        PropertyTable?: {
+          Properties?: Array<{ CID?: number; IUPACName?: string; Title?: string }>;
+        };
+      };
+      const prop = data.PropertyTable?.Properties?.[0];
+      if (prop?.IUPACName) {
+        return {
+          iupacName: prop.IUPACName,
+          title: prop.Title,
+          cid: prop.CID,
+          source: 'PubChem',
+        };
+      }
+    }
+  } catch {
+    // Fall through to NCI CACTUS
+  }
+
+  // 2. Fallback: NCI CACTUS algorithmic IUPAC name generator (works for novel compounds)
+  try {
+    const cactusRes = await fetch(
+      `https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(cleaned)}/iupac_name`
+    );
+    if (cactusRes.ok) {
+      const text = (await cactusRes.text()).trim();
+      const firstLine = text.split(/\r?\n/)[0]?.trim();
+      if (firstLine && !firstLine.toLowerCase().includes('<html')) {
+        return {
+          iupacName: firstLine,
+          source: 'NCI CACTUS',
+        };
+      }
+    }
+  } catch {
+    // Ignore network fallback error
+  }
+
+  throw new Error('IUPAC 이름을 생성할 수 없습니다.');
+}
+
+/**
+ * Search verified CAS Registry Number(s) using an IUPAC name (and optional PubChem CID).
+ */
+export async function fetchCasByIupacName(iupacName: string, cid?: number): Promise<CasLookupResult> {
+  const cleaned = iupacName.trim();
+  if (!cleaned) {
+    throw new Error('IUPAC 이름이 필요합니다.');
+  }
+
+  const found = new Set<string>();
+  let resolvedCid = cid;
+
+  const extractCasFromPubChem = async (url: string) => {
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      InformationList?: {
+        Information?: Array<{ CID?: number; Synonym?: string[] }>;
+      };
+    };
+    const info = data.InformationList?.Information?.[0];
+    if (info?.CID && !resolvedCid) resolvedCid = info.CID;
+    for (const syn of info?.Synonym ?? []) {
+      const trimmed = syn.trim();
+      if (isValidCasNumber(trimmed)) {
+        found.add(trimmed);
+      }
+    }
+  };
+
+  try {
+    await extractCasFromPubChem(
+      `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(cleaned)}/synonyms/JSON`
+    );
+  } catch {
+    // Try CID / CACTUS fallback
+  }
+
+  if (found.size === 0 && resolvedCid) {
+    try {
+      await extractCasFromPubChem(
+        `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${resolvedCid}/synonyms/JSON`
+      );
+    } catch {
+      // Ignore
+    }
+  }
+
+  if (found.size === 0) {
+    try {
+      const cRes = await fetch(
+        `https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(cleaned)}/cas`
+      );
+      if (cRes.ok) {
+        const text = await cRes.text();
+        for (const line of text.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (isValidCasNumber(trimmed)) found.add(trimmed);
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  const casNumbers = Array.from(found).slice(0, 5);
+  return {
+    casNumbers,
+    cid: resolvedCid,
+    pubchemUrl: resolvedCid ? `https://pubchem.ncbi.nlm.nih.gov/compound/${resolvedCid}` : undefined,
+  };
+}
+
+/**
+ * Convert a MoleculeGraph to Isomeric Canonical SMILES (preserving @/@@ chirality and E/Z double bonds).
  */
 export function graphToSmiles(graph: MoleculeGraph): string {
   if (graph.atoms.length === 0) return '';
   try {
     const molfile = toMolfile(graph);
     const oclMol = OCL.Molecule.fromMolfile(molfile);
-    return oclMol.toSmiles();
+    return oclMol.toIsomericSmiles();
   } catch {
     return '';
   }
@@ -161,7 +324,8 @@ export function importMolOrSdf(
 }
 
 /**
- * Re-layout the current MoleculeGraph into clean publication-quality 2D coordinates.
+ * Re-layout the current MoleculeGraph into clean publication-quality 2D coordinates
+ * while strictly preserving wedge/dash chirality and E/Z stereochemistry.
  */
 export function clean2DLayout(
   graph: MoleculeGraph,
@@ -170,6 +334,8 @@ export function clean2DLayout(
   if (graph.atoms.length === 0) return graph;
   const molfile = toMolfile(graph);
   const oclMol = OCL.Molecule.fromMolfile(molfile);
+  // Ensure atom/bond stereochemical parities are computed before inventing fresh 2D coordinates
+  oclMol.ensureHelperArrays(OCL.Molecule.cHelperParities);
   oclMol.inventCoordinates();
   const cleanedMol = oclMol.toMolfile();
   const laidOut = fromMolfile(cleanedMol, centerOn);
@@ -249,7 +415,7 @@ export function computeFullProperties(graph: MoleculeGraph): MoleculeProperties 
   try {
     const molfile = toMolfile(graph);
     const oclMol = OCL.Molecule.fromMolfile(molfile);
-    smiles = oclMol.toSmiles();
+    smiles = oclMol.toIsomericSmiles();
     const props = new OCL.MoleculeProperties(oclMol);
     cLogP = props.logP;
     tpsa = props.polarSurfaceArea;

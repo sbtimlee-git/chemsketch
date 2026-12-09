@@ -45,11 +45,14 @@ export function toMolfile(graph: MoleculeGraph, title?: string): string {
   const scale = MOL_BOND_ANGSTROM / BOND_LENGTH;
   const atomIndex = new Map<string, number>();
 
+  const hasStereoBonds = expanded.bonds.some((b) => b.stereo !== 'none');
+  const chiralFlag = hasStereoBonds ? 1 : 0;
+
   const lines: string[] = [
     molName,
     '  ChemSketch  2D',
     '',
-    `${padLeft(expanded.atoms.length, 3)}${padLeft(expanded.bonds.length, 3)}  0  0  0  0  0  0  0  0999 V2000`,
+    `${padLeft(expanded.atoms.length, 3)}${padLeft(expanded.bonds.length, 3)}  0  0${padLeft(chiralFlag, 3)}  0  0  0  0  0999 V2000`,
   ];
 
   const charges: Array<{ idx: number; charge: number }> = [];

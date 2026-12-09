@@ -477,9 +477,9 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
       const cleaned = clean2DLayout(graph, getCanvasCenter());
       commitGraph(cleaned);
       setTimeout(() => fitToView(cleaned), 10);
-      showToast('2D 좌표를 자동 정리했습니다.');
+      showToast('구조를 정리했습니다 (입체화학 유지).');
     } catch {
-      showToast('좌표 정리에 실패했습니다. 구조를 확인해주세요.');
+      showToast('구조 정리에 실패했습니다. 구조를 확인해주세요.');
     }
   };
 
@@ -580,10 +580,10 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             className="tool-chip"
             onClick={handleClean2D}
             disabled={graph.atoms.length === 0}
-            title="OpenChemLib 기반 2D 구조 자동 정리"
+            title="입체화학을 유지하면서 2D 구조 좌표를 자동 정리"
           >
             <Sparkles size={14} />
-            <span>2D 정리</span>
+            <span>구조 정리</span>
           </button>
 
           <div className="btn-group">

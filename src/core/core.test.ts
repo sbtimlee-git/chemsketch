@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clean2DLayout, computeFullProperties, graphToSmiles, smilesToGraph } from './chemEngine';
+import { clean2DLayout, computeFullProperties, graphToSmiles, isValidCasNumber, smilesToGraph } from './chemEngine';
 import { computeBasicChemistry, expandSuperatoms } from './chemistry';
 import { computeOptimalSproutAngle, computeRingPlacement } from './geometry';
 import {
@@ -438,5 +438,39 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(svg).toContain('EtOH, rt');
     expect(svg).toContain('92% yield');
     expect(svg).toContain('(S)');
+  });
+
+  it('preserves chirality in Isomeric SMILES, during clean2DLayout (구조 정리), and across horizontal flips', () => {
+    const sIbu = smilesToGraph('CC(C)Cc1ccc([C@H](C)C(=O)O)cc1', '(S)-Ibuprofen');
+    const propsBefore = computeFullProperties(sIbu);
+    expect(propsBefore.smiles).toMatch(/@/);
+    expect(Object.values(propsBefore.stereo.atomStereo)).toContain('S');
+
+    // Run clean2DLayout ('구조 정리') -> chirality & @ in SMILES MUST remain intact!
+    const cleaned = clean2DLayout(sIbu);
+    const propsAfterClean = computeFullProperties(cleaned);
+    expect(propsAfterClean.smiles).toBe(propsBefore.smiles);
+    expect(Object.values(propsAfterClean.stereo.atomStereo)).toContain('S');
+
+    // Horizontal flip preserves (S) stereochemistry and isomeric SMILES!
+    const flipped = flipAtoms(sIbu, new Set(sIbu.atoms.map((a) => a.id)), 'horizontal');
+    const propsAfterFlip = computeFullProperties(flipped);
+    expect(propsAfterFlip.smiles).toBe(propsBefore.smiles);
+    expect(Object.values(propsAfterFlip.stereo.atomStereo)).toContain('S');
+
+    // (E)-Resveratrol keeps /C=C/ in SMILES after clean2DLayout
+    const eRes = smilesToGraph('Oc1ccc(/C=C/c2cc(O)cc(O)c2)cc1', '(E)-Resveratrol');
+    const cleanedRes = clean2DLayout(eRes);
+    const resProps = computeFullProperties(cleanedRes);
+    expect(resProps.smiles).toContain('/C=C/');
+    expect(Object.values(resProps.stereo.bondStereo)).toContain('E');
+  });
+
+  it('validates official CAS Registry Numbers with check-digit verification', () => {
+    expect(isValidCasNumber('50-78-2')).toBe(true); // Aspirin
+    expect(isValidCasNumber('51146-56-6')).toBe(true); // (S)-Ibuprofen
+    expect(isValidCasNumber('15687-27-1')).toBe(true); // Racemic Ibuprofen
+    expect(isValidCasNumber('50-78-3')).toBe(false); // Wrong check digit
+    expect(isValidCasNumber('not-a-cas')).toBe(false);
   });
 });
