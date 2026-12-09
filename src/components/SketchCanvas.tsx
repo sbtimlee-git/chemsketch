@@ -5,14 +5,18 @@ import {
   BOND_LENGTH,
   computeChainPoints,
   computeOptimalSproutAngle,
+  computeRingDragPreview,
   computeRingPlacement,
+  createRingDragAnchor,
   dist,
   findBondRingCentroids,
   findNearestAnnotation,
   findNearestAtom,
   findNearestBond,
   getLinearExtensionAngle,
+  isPointInPolygon,
   normalizeAngle,
+  RingDragAnchor,
   RingPreview,
   SNAP_MERGE_RADIUS,
   snapAngle,
@@ -85,6 +89,20 @@ interface BondDragState {
   hasDragged: boolean;
 }
 
+interface RingDragState {
+  anchor: RingDragAnchor;
+  currentPreview: RingPreview;
+  hasDragged: boolean;
+  angleDeg: number;
+}
+
+interface EraseDragState {
+  workingGraph: MoleculeGraph;
+  touchedIds: Set<string>;
+  changed: boolean;
+  trail: Point[];
+}
+
 interface ChainDragState {
   startAtomId?: string;
   startPoint: Point;
@@ -123,6 +141,11 @@ interface RotateDragState {
 interface MarqueeState {
   start: Point;
   current: Point;
+}
+
+interface LassoState {
+  points: Point[];
+  additive: boolean;
 }
 
 interface PanDragState {
@@ -181,6 +204,38 @@ function getBondParams(tool: ToolType): { order: BondOrder; stereo: BondStereo }
   }
 }
 
+/**
+ * Apply a single eraser hit at `worldPt` during a click or continuous drag sweep,
+ * skipping IDs already touched in the current stroke so chain-preserving smart erase
+ * strips a heteroatom/group to Carbon once without destroying the Carbon on the next pixel.
+ */
+function applyEraseAtPoint(
+  currentGraph: MoleculeGraph,
+  worldPt: Point,
+  touchedIds: Set<string>
+): { nextGraph: MoleculeGraph; didErase: boolean } {
+  const hitAtom = findNearestAtom(worldPt, currentGraph.atoms, ATOM_HIT_RADIUS);
+  if (hitAtom && !touchedIds.has(hitAtom.id)) {
+    touchedIds.add(hitAtom.id);
+    return { nextGraph: eraseAtomSmart(currentGraph, hitAtom.id), didErase: true };
+  }
+  const hitBond = hitAtom ? null : findNearestBond(worldPt, currentGraph, BOND_HIT_DISTANCE + 2);
+  if (hitBond && !touchedIds.has(hitBond.id)) {
+    touchedIds.add(hitBond.id);
+    return {
+      nextGraph: deleteAtomsAndBonds(currentGraph, new Set(), new Set([hitBond.id])),
+      didErase: true,
+    };
+  }
+  const hitAnn =
+    hitAtom || hitBond ? null : findNearestAnnotation(worldPt, currentGraph.annotations);
+  if (hitAnn && !touchedIds.has(hitAnn.id)) {
+    touchedIds.add(hitAnn.id);
+    return { nextGraph: deleteAnnotation(currentGraph, hitAnn.id), didErase: true };
+  }
+  return { nextGraph: currentGraph, didErase: false };
+}
+
 export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   graph,
   activeTool,
@@ -207,6 +262,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const [spacePressed, setSpacePressed] = useState(false);
 
   const [bondDrag, setBondDrag] = useState<BondDragState | null>(null);
+  const [ringDrag, setRingDrag] = useState<RingDragState | null>(null);
+  const [eraseDrag, setEraseDrag] = useState<EraseDragState | null>(null);
   const [chainDrag, setChainDrag] = useState<ChainDragState | null>(null);
   const [arrowDrag, setArrowDrag] = useState<ArrowDragState | null>(null);
   const [moveDrag, setMoveDrag] = useState<MoveDragState | null>(null);
@@ -214,6 +271,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const [rotateDrag, setRotateDrag] = useState<RotateDragState | null>(null);
   const [liveGraphOverride, setLiveGraphOverride] = useState<MoleculeGraph | null>(null);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
+  const [lasso, setLasso] = useState<LassoState | null>(null);
   const [panDrag, setPanDrag] = useState<PanDragState | null>(null);
   const [annEditor, setAnnEditor] = useState<AnnotationEditorState | null>(null);
 
@@ -266,10 +324,22 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     return { x, y, width, height, handleX, handleY };
   }, [displayGraph.atoms, selectedAtomIds]);
 
-  const ringPreview: RingPreview | null = useMemo(() => {
+  const isCursorInSelectionBox = useMemo(() => {
+    if (!selectionBox || !cursorWorld) return false;
+    return (
+      cursorWorld.x >= selectionBox.x &&
+      cursorWorld.x <= selectionBox.x + selectionBox.width &&
+      cursorWorld.y >= selectionBox.y &&
+      cursorWorld.y <= selectionBox.y + selectionBox.height
+    );
+  }, [selectionBox, cursorWorld]);
+
+  // Show active ringDrag preview while dragging, otherwise hover preview
+  const activeRingPreview: RingPreview | null = useMemo(() => {
+    if (ringDrag) return ringDrag.currentPreview;
     if (activeTool !== 'ring' || !cursorWorld || panDrag) return null;
     return computeRingPlacement(selectedRing, cursorWorld, displayGraph);
-  }, [activeTool, selectedRing, cursorWorld, displayGraph, panDrag]);
+  }, [ringDrag, activeTool, selectedRing, cursorWorld, displayGraph, panDrag]);
 
   const clientToWorld = (clientX: number, clientY: number): Point => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -333,9 +403,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       if (e.key === 'Escape') {
         onSelectionChange(new Set(), new Set());
         setBondDrag(null);
+        setRingDrag(null);
+        setEraseDrag(null);
         setChainDrag(null);
         setArrowDrag(null);
         setMarquee(null);
+        setLasso(null);
         setRotateDrag(null);
         setMoveAnn(null);
         setAnnEditor(null);
@@ -399,9 +472,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const handleContextMenu = (e: React.MouseEvent<SVGSVGElement>) => {
     e.preventDefault();
     setBondDrag(null);
+    setRingDrag(null);
+    setEraseDrag(null);
     setChainDrag(null);
     setArrowDrag(null);
     setMarquee(null);
+    setLasso(null);
     setRotateDrag(null);
     setMoveAnn(null);
     setLiveGraphOverride(null);
@@ -477,10 +553,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    // Ring / Scaffold tool
+    // Ring / Scaffold tool: capture anchor on pointerDown, adjust angle on drag, commit on pointerUp!
     if (activeTool === 'ring') {
-      const preview = computeRingPlacement(selectedRing, worldPt, displayGraph);
-      onCommitGraph(applyRingPreview(displayGraph, preview));
+      const anchor = createRingDragAnchor(selectedRing, worldPt, displayGraph);
+      setRingDrag({
+        anchor,
+        currentPreview: anchor.basePreview,
+        hasDragged: false,
+        angleDeg: 0,
+      });
       return;
     }
 
@@ -512,15 +593,19 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    // Eraser tool
+    // Eraser tool: start continuous drag-to-erase brush stroke!
     if (activeTool === 'erase') {
-      if (hitAtom) {
-        onCommitGraph(eraseAtomSmart(displayGraph, hitAtom.id));
-      } else if (hitBond) {
-        onCommitGraph(deleteAtomsAndBonds(displayGraph, new Set(), new Set([hitBond.id])));
-      } else if (hitAnn) {
-        onCommitGraph(deleteAnnotation(displayGraph, hitAnn.id));
+      const touchedIds = new Set<string>();
+      const { nextGraph, didErase } = applyEraseAtPoint(displayGraph, worldPt, touchedIds);
+      if (didErase) {
+        setLiveGraphOverride(nextGraph);
       }
+      setEraseDrag({
+        workingGraph: nextGraph,
+        touchedIds,
+        changed: didErase,
+        trail: [worldPt],
+      });
       return;
     }
 
@@ -561,8 +646,26 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    // Select / Move tool
-    if (activeTool === 'select') {
+    // Select (Box) or Lasso (Freehand) tool
+    if (activeTool === 'select' || activeTool === 'lasso') {
+      const insideSelectionBox =
+        selectionBox &&
+        worldPt.x >= selectionBox.x &&
+        worldPt.x <= selectionBox.x + selectionBox.width &&
+        worldPt.y >= selectionBox.y &&
+        worldPt.y <= selectionBox.y + selectionBox.height;
+
+      // Clicking anywhere inside the selected bounding box drags the ENTIRE selected region!
+      if (insideSelectionBox && !e.shiftKey) {
+        setMoveDrag({
+          startWorld: worldPt,
+          baseGraph: displayGraph,
+          movingAtomIds: new Set(selectedAtomIds),
+          moved: false,
+        });
+        return;
+      }
+
       if (hitAtom) {
         let nextSel = new Set(selectedAtomIds);
         let nextBonds = new Set(selectedBondIds);
@@ -602,7 +705,11 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         if (!e.shiftKey) {
           onSelectionChange(new Set(), new Set());
         }
-        setMarquee({ start: worldPt, current: worldPt });
+        if (activeTool === 'lasso') {
+          setLasso({ points: [worldPt], additive: e.shiftKey });
+        } else {
+          setMarquee({ start: worldPt, current: worldPt });
+        }
       }
     }
   };
@@ -619,6 +726,62 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
     const worldPt = clientToWorld(e.clientX, e.clientY);
     setCursorWorld(worldPt);
+
+    // Continuous drag-to-erase brush
+    if (eraseDrag) {
+      const prevPt = eraseDrag.trail[eraseDrag.trail.length - 1] ?? worldPt;
+      const stepDist = dist(prevPt, worldPt);
+      const samples = Math.max(1, Math.min(8, Math.ceil(stepDist / 8)));
+
+      let working = eraseDrag.workingGraph;
+      let changed = eraseDrag.changed;
+      for (let i = 1; i <= samples; i++) {
+        const t = i / samples;
+        const samplePt = {
+          x: prevPt.x + (worldPt.x - prevPt.x) * t,
+          y: prevPt.y + (worldPt.y - prevPt.y) * t,
+        };
+        const res = applyEraseAtPoint(working, samplePt, eraseDrag.touchedIds);
+        if (res.didErase) {
+          working = res.nextGraph;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        setLiveGraphOverride(working);
+      }
+      const nextTrail =
+        stepDist >= 3 ? [...eraseDrag.trail.slice(-28), worldPt] : eraseDrag.trail;
+      setEraseDrag({
+        ...eraseDrag,
+        workingGraph: working,
+        changed,
+        trail: nextTrail,
+      });
+      return;
+    }
+
+    // Ring/Scaffold click-and-drag angle adjustment
+    if (ringDrag) {
+      const d = dist(ringDrag.anchor.point, worldPt);
+      if (d >= 8 || ringDrag.hasDragged) {
+        const { preview, angleDeg } = computeRingDragPreview(
+          selectedRing,
+          ringDrag.anchor,
+          worldPt,
+          displayGraph,
+          e.shiftKey
+        );
+        setRingDrag({
+          ...ringDrag,
+          currentPreview: preview,
+          hasDragged: true,
+          angleDeg,
+        });
+      }
+      return;
+    }
 
     if (arrowDrag) {
       const d = dist(arrowDrag.start, worldPt);
@@ -745,12 +908,35 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
+    if (lasso) {
+      const last = lasso.points[lasso.points.length - 1];
+      if (!last || dist(last, worldPt) >= 4) {
+        setLasso({ ...lasso, points: [...lasso.points, worldPt] });
+      }
+      return;
+    }
+
     updateHoverTargets(worldPt);
   };
 
   const handlePointerUp = () => {
     if (panDrag) {
       setPanDrag(null);
+      return;
+    }
+
+    if (eraseDrag) {
+      if (eraseDrag.changed) {
+        onCommitGraph(eraseDrag.workingGraph);
+      }
+      setLiveGraphOverride(null);
+      setEraseDrag(null);
+      return;
+    }
+
+    if (ringDrag) {
+      onCommitGraph(applyRingPreview(displayGraph, ringDrag.currentPreview));
+      setRingDrag(null);
       return;
     }
 
@@ -892,6 +1078,26 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         onSelectionChange(pickedAtoms, pickedBonds);
       }
       setMarquee(null);
+      return;
+    }
+
+    if (lasso) {
+      if (lasso.points.length >= 3) {
+        const pickedAtoms = lasso.additive ? new Set(selectedAtomIds) : new Set<string>();
+        for (const a of displayGraph.atoms) {
+          if (isPointInPolygon(a, lasso.points)) {
+            pickedAtoms.add(a.id);
+          }
+        }
+        const pickedBonds = new Set<string>();
+        for (const b of displayGraph.bonds) {
+          if (pickedAtoms.has(b.from) && pickedAtoms.has(b.to)) {
+            pickedBonds.add(b.id);
+          }
+        }
+        onSelectionChange(pickedAtoms, pickedBonds);
+      }
+      setLasso(null);
     }
   };
 
@@ -985,6 +1191,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const cursorClass =
     panDrag || spacePressed || rotateDrag
       ? 'cursor-grab'
+      : moveDrag || ((activeTool === 'select' || activeTool === 'lasso') && isCursorInSelectionBox)
+      ? 'cursor-move'
       : activeTool === 'erase'
       ? 'cursor-eraser'
       : activeTool === 'select'
@@ -1039,7 +1247,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         </g>
       );
     }
-    // Reaction arrow
     const dx = ann.x2 - ann.x1;
     const dy = ann.y2 - ann.y1;
     const len = Math.hypot(dx, dy) || 1;
@@ -1340,6 +1547,20 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           {/* 4. Render Reaction Arrows, Plus Signs, and Text Notes */}
           {annotations.map(renderAnnotation)}
 
+          {/* Eraser Sweep Brush Trail */}
+          {eraseDrag && eraseDrag.trail.length >= 2 && (
+            <polyline
+              points={eraseDrag.trail.map((p) => `${p.x},${p.y}`).join(' ')}
+              fill="none"
+              stroke="#ef4444"
+              strokeWidth={10}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity={0.22}
+              style={{ pointerEvents: 'none' }}
+            />
+          )}
+
           {/* Ghost Preview: Reaction Arrow Drag */}
           {arrowDrag && arrowDrag.hasDragged && (
             <g opacity={0.75} style={{ pointerEvents: 'none' }}>
@@ -1356,20 +1577,21 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             </g>
           )}
 
-          {/* 5. Selection Bounding Box & Direct Rotate Handle */}
-          {selectionBox && !marquee && (
+          {/* 5. Selection Bounding Box (entire region draggable!) & Direct Rotate Handle */}
+          {selectionBox && !marquee && !lasso && (
             <g>
               <rect
+                className="selection-box-rect"
                 x={selectionBox.x}
                 y={selectionBox.y}
                 width={selectionBox.width}
                 height={selectionBox.height}
                 rx={6}
-                fill="none"
+                fill="rgba(37, 99, 235, 0.045)"
                 stroke="#2563eb"
                 strokeWidth={1.2}
                 strokeDasharray="4 3"
-                opacity={0.7}
+                opacity={0.85}
                 style={{ pointerEvents: 'none' }}
               />
               <line
@@ -1485,12 +1707,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             </g>
           )}
 
-          {/* 8. Ghost Preview: Cyclic Ring / Scaffold Template */}
-          {ringPreview && (
-            <g opacity={0.62} style={{ pointerEvents: 'none' }}>
-              {ringPreview.edges.map((e, idx) => {
-                const p1 = ringPreview.vertices[e.from];
-                const p2 = ringPreview.vertices[e.to];
+          {/* 8. Ghost Preview: Cyclic Ring / Scaffold Template (hover OR active click-drag rotate!) */}
+          {activeRingPreview && (
+            <g opacity={ringDrag ? 0.88 : 0.6} style={{ pointerEvents: 'none' }}>
+              {activeRingPreview.edges.map((e, idx) => {
+                const p1 = activeRingPreview.vertices[e.from];
+                const p2 = activeRingPreview.vertices[e.to];
                 const dx = p2.x - p1.x;
                 const dy = p2.y - p1.y;
                 const len = Math.hypot(dx, dy) || 1;
@@ -1504,8 +1726,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                       x2={p2.x}
                       y2={p2.y}
                       stroke="#2563eb"
-                      strokeWidth={2}
-                      strokeDasharray="4 3"
+                      strokeWidth={ringDrag ? 2.2 : 2}
+                      strokeDasharray={ringDrag ? undefined : '4 3'}
                     />
                     {e.order === 2 && (
                       <line
@@ -1515,13 +1737,13 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                         y2={p2.y + ny * 4.5}
                         stroke="#2563eb"
                         strokeWidth={1.6}
-                        strokeDasharray="4 3"
+                        strokeDasharray={ringDrag ? undefined : '4 3'}
                       />
                     )}
                   </g>
                 );
               })}
-              {ringPreview.vertices.map((v, idx) =>
+              {activeRingPreview.vertices.map((v, idx) =>
                 v.mergedAtomId ? (
                   <circle
                     key={idx}
@@ -1546,10 +1768,37 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                   </text>
                 ) : null
               )}
+              {ringDrag && ringDrag.hasDragged && (
+                <g>
+                  <circle
+                    cx={ringDrag.anchor.point.x}
+                    cy={ringDrag.anchor.point.y}
+                    r={3.5}
+                    fill="#2563eb"
+                    stroke="#ffffff"
+                    strokeWidth={1.5}
+                  />
+                  {ringDrag.anchor.mode !== 'bond' && (
+                    <g transform={`translate(${ringDrag.anchor.point.x + 28}, ${ringDrag.anchor.point.y - 24})`}>
+                      <rect x={-18} y={-10} width={38} height={20} rx={10} fill="#0f172a" />
+                      <text
+                        x={1}
+                        y={3.5}
+                        textAnchor="middle"
+                        fontSize="10.5"
+                        fontWeight="700"
+                        fill="#ffffff"
+                      >
+                        {ringDrag.angleDeg > 0 ? `+${ringDrag.angleDeg}°` : `${ringDrag.angleDeg}°`}
+                      </text>
+                    </g>
+                  )}
+                </g>
+              )}
             </g>
           )}
 
-          {/* 9. Marquee Selection Box */}
+          {/* 9. Rectangular Marquee Selection Box */}
           {marquee && (
             <rect
               x={Math.min(marquee.start.x, marquee.current.x)}
@@ -1560,6 +1809,18 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
               stroke="#2563eb"
               strokeWidth={1.2}
               strokeDasharray="4 3"
+            />
+          )}
+
+          {/* 10. Freehand Lasso Selection Polygon */}
+          {lasso && lasso.points.length >= 2 && (
+            <polygon
+              points={lasso.points.map((p) => `${p.x},${p.y}`).join(' ')}
+              fill="rgba(37, 99, 235, 0.09)"
+              stroke="#2563eb"
+              strokeWidth={1.4}
+              strokeDasharray="4 3"
+              strokeLinejoin="round"
             />
           )}
         </g>
@@ -1611,7 +1872,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         <div className="empty-hint" style={{ pointerEvents: 'none' }}>
           <div className="empty-hint-title">캔버스를 클릭하거나 드래그하여 구조를 그리세요</div>
           <div className="empty-hint-sub">
-            결합선 클릭·드래그 · 고리/스캐폴드 배치 · 우클릭: 지우개↔단일결합 · 불러오기에서 화합물 이름 검색
+            결합선·고리 클릭 후 드래그로 각도 조절 · 우클릭: 지우개↔단일결합 · 지우개 드래그 연속 삭제
           </div>
         </div>
       )}

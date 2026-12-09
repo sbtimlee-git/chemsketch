@@ -84,6 +84,7 @@ export type RingTemplateId = CoreRingTemplateId | MedChemScaffoldId;
 
 export type ToolType =
   | 'select'
+  | 'lasso'
   | 'erase'
   | 'bond-single'
   | 'bond-double'

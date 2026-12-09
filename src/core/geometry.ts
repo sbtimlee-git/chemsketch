@@ -497,6 +497,166 @@ export function computeRingPlacement(
   return { vertices, edges };
 }
 
+export interface RingDragAnchor {
+  mode: 'free' | 'atom' | 'bond';
+  point: Point;
+  atomId?: string;
+  bondId?: string;
+  basePreview: RingPreview;
+}
+
+/**
+ * Capture the anchor context when the user presses down with a Ring/Scaffold tool
+ * so dragging can smoothly rotate (free/atom) or flip side (bond fusion).
+ */
+export function createRingDragAnchor(
+  templateId: RingTemplateId,
+  cursor: Point,
+  graph: MoleculeGraph
+): RingDragAnchor {
+  const hoveredAtom = findNearestAtom(cursor, graph.atoms, ATOM_HIT_RADIUS + 2);
+  const hoveredBond = hoveredAtom ? null : findNearestBond(cursor, graph, BOND_HIT_DISTANCE + 3);
+  const basePreview = computeRingPlacement(templateId, cursor, graph);
+
+  if (hoveredAtom) {
+    return {
+      mode: 'atom',
+      point: { x: hoveredAtom.x, y: hoveredAtom.y },
+      atomId: hoveredAtom.id,
+      basePreview,
+    };
+  }
+  if (hoveredBond) {
+    const a1 = graph.atoms.find((a) => a.id === hoveredBond.from);
+    const a2 = graph.atoms.find((a) => a.id === hoveredBond.to);
+    const mid = a1 && a2 ? { x: (a1.x + a2.x) / 2, y: (a1.y + a2.y) / 2 } : cursor;
+    return {
+      mode: 'bond',
+      point: mid,
+      bondId: hoveredBond.id,
+      basePreview,
+    };
+  }
+  return {
+    mode: 'free',
+    point: cursor,
+    basePreview,
+  };
+}
+
+/**
+ * Rotate or orient a Ring/Scaffold preview interactively while dragging after mouseDown.
+ */
+export function computeRingDragPreview(
+  templateId: RingTemplateId,
+  anchor: RingDragAnchor,
+  cursor: Point,
+  graph: MoleculeGraph,
+  freeAngle = false
+): { preview: RingPreview; angleDeg: number } {
+  const spec = RING_TEMPLATES[templateId].spec;
+
+  // Bond fusion mode: flip the fused ring to whichever side of the bond the cursor is dragged toward
+  if (anchor.mode === 'bond' && anchor.bondId && !spec.bicyclic) {
+    const bond = graph.bonds.find((b) => b.id === anchor.bondId);
+    const a1 = bond ? graph.atoms.find((a) => a.id === bond.from) : undefined;
+    const a2 = bond ? graph.atoms.find((a) => a.id === bond.to) : undefined;
+    if (bond && a1 && a2) {
+      const cross = (a2.x - a1.x) * (cursor.y - anchor.point.y) - (a2.y - a1.y) * (cursor.x - anchor.point.x);
+      const sideSign: 1 | -1 = cross >= 0 ? 1 : -1;
+      const pts = buildPolygonOnEdge(a1, a2, spec.sides, sideSign);
+      const vertices = pts.map((pt, idx) => {
+        const snap = findNearestAtom(pt, graph.atoms, SNAP_MERGE_RADIUS);
+        const defaultEl = spec.heteroMap?.[idx] ?? 'C';
+        return {
+          x: snap ? snap.x : pt.x,
+          y: snap ? snap.y : pt.y,
+          element: snap ? snap.element : defaultEl,
+          mergedAtomId: snap?.id,
+        };
+      });
+      return {
+        preview: { vertices, edges: anchor.basePreview.edges },
+        angleDeg: sideSign > 0 ? 0 : 180,
+      };
+    }
+  }
+
+  // Free or Atom-attached mode: rotate basePreview cleanly around anchor.point!
+  const baseVerts = anchor.basePreview.vertices;
+  if (baseVerts.length === 0) {
+    return { preview: anchor.basePreview, angleDeg: 0 };
+  }
+
+  // Reference angle of the base preview's centroid relative to anchor.point
+  let cx = 0;
+  let cy = 0;
+  for (const v of baseVerts) {
+    cx += v.x;
+    cy += v.y;
+  }
+  cx /= baseVerts.length;
+  cy /= baseVerts.length;
+
+  const baseRefAngle =
+    anchor.mode === 'atom'
+      ? Math.atan2(cy - anchor.point.y, cx - anchor.point.x)
+      : -Math.PI / 2;
+
+  const rawPointerAngle = Math.atan2(cursor.y - anchor.point.y, cursor.x - anchor.point.x);
+  const targetAngle = freeAngle ? rawPointerAngle : snapAngle(rawPointerAngle, 15);
+  let deltaRad = targetAngle - baseRefAngle;
+  while (deltaRad > Math.PI) deltaRad -= Math.PI * 2;
+  while (deltaRad < -Math.PI) deltaRad += Math.PI * 2;
+
+  const cosD = Math.cos(deltaRad);
+  const sinD = Math.sin(deltaRad);
+
+  const rotatedVertices = baseVerts.map((v) => {
+    // Keep pinned anchor atom stationary
+    if (anchor.mode === 'atom' && anchor.atomId && v.mergedAtomId === anchor.atomId) {
+      return { ...v };
+    }
+    const dx = v.x - anchor.point.x;
+    const dy = v.y - anchor.point.y;
+    const rx = anchor.point.x + dx * cosD - dy * sinD;
+    const ry = anchor.point.y + dx * sinD + dy * cosD;
+    const snap = findNearestAtom({ x: rx, y: ry }, graph.atoms, SNAP_MERGE_RADIUS);
+    return {
+      x: snap ? snap.x : rx,
+      y: snap ? snap.y : ry,
+      element: snap ? snap.element : v.element,
+      mergedAtomId: snap?.id,
+    };
+  });
+
+  const deg = Math.round((deltaRad * 180) / Math.PI);
+  return {
+    preview: { vertices: rotatedVertices, edges: anchor.basePreview.edges },
+    angleDeg: deg,
+  };
+}
+
+/**
+ * Ray-casting point-in-polygon check for freehand Lasso selection.
+ */
+export function isPointInPolygon(p: Point, polygon: Point[]): boolean {
+  if (polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+
+    const intersect =
+      yi > p.y !== yj > p.y &&
+      p.x < ((xj - xi) * (p.y - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
 /**
  * Compute zig-zag carbon chain points from start to cursor.
  */

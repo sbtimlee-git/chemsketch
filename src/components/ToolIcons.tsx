@@ -1,6 +1,14 @@
 import React from 'react';
 import { RingTemplateId } from '../core/types';
 
+export const LassoIcon: React.FC = () => (
+  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M 6 13.5 C 2.5 12 2.5 6.5 6.8 4.5 C 11 2.5 17 4.2 17 8.8 C 17 12.6 12.6 14.6 8.2 14.1" strokeDasharray="2.6 2.1" />
+    <circle cx="7" cy="14" r="2" fill="currentColor" stroke="none" />
+    <path d="M 7 15.8 C 7 17.4 9.5 17.8 11.2 16.5" />
+  </svg>
+);
+
 export const BondSingleIcon: React.FC = () => (
   <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
     <line x1="4" y1="15" x2="16" y2="5" />

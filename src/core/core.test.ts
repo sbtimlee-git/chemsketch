@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { clean2DLayout, computeFullProperties, graphToSmiles, isValidCasNumber, smilesToGraph } from './chemEngine';
 import { computeBasicChemistry, expandSuperatoms } from './chemistry';
-import { computeOptimalSproutAngle, computeRingPlacement } from './geometry';
+import {
+  computeOptimalSproutAngle,
+  computeRingDragPreview,
+  computeRingPlacement,
+  createRingDragAnchor,
+  isPointInPolygon,
+} from './geometry';
 import {
   addAnnotation,
   addOrUpdateBond,
@@ -472,5 +478,42 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(isValidCasNumber('15687-27-1')).toBe(true); // Racemic Ibuprofen
     expect(isValidCasNumber('50-78-3')).toBe(false); // Wrong check digit
     expect(isValidCasNumber('not-a-cas')).toBe(false);
+  });
+
+  it('rotates ring/scaffold templates smoothly during click-and-drag placement', () => {
+    const empty: MoleculeGraph = { atoms: [], bonds: [] };
+    const anchor = createRingDragAnchor('benzene', { x: 200, y: 200 }, empty);
+    expect(anchor.mode).toBe('free');
+
+    // Drag right (+90° from -90° top reference -> angleDeg = +90°)
+    const { preview, angleDeg } = computeRingDragPreview(
+      'benzene',
+      anchor,
+      { x: 260, y: 200 },
+      empty,
+      false
+    );
+    expect(angleDeg).toBe(90);
+    // Vertex 0 originally at top (200, 200-46) should now be on the right (200+46, 200)
+    expect(preview.vertices[0].x).toBeCloseTo(246, 1);
+    expect(preview.vertices[0].y).toBeCloseTo(200, 1);
+  });
+
+  it('selects atoms accurately inside concave and convex freehand lasso polygons', () => {
+    // Concave L-shaped polygon
+    const lPoly = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 40 },
+      { x: 40, y: 40 },
+      { x: 40, y: 100 },
+      { x: 0, y: 100 },
+    ];
+    expect(isPointInPolygon({ x: 20, y: 20 }, lPoly)).toBe(true);
+    expect(isPointInPolygon({ x: 20, y: 80 }, lPoly)).toBe(true);
+    expect(isPointInPolygon({ x: 80, y: 20 }, lPoly)).toBe(true);
+    // Point in the concave cutout outside L-shape must be false!
+    expect(isPointInPolygon({ x: 70, y: 70 }, lPoly)).toBe(false);
+    expect(isPointInPolygon({ x: -10, y: 50 }, lPoly)).toBe(false);
   });
 });

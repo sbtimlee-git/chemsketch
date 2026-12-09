@@ -47,6 +47,7 @@ import {
   BondTripleIcon,
   BondWedgeIcon,
   ChainIcon,
+  LassoIcon,
   RingIcon,
 } from './ToolIcons';
 
@@ -75,8 +76,9 @@ const CORE_RING_LIST: CoreRingTemplateId[] = [
 ];
 
 const TOOL_HINTS: Record<ToolType, string> = {
-  select: '선택/이동/회전: 드래그 선택·이동, 상단 파란 핸들 회전, Ctrl+C/V 복사·붙여넣기, Ctrl+A 전체 선택',
-  erase: '지우개: 원소/작용기 클릭 시 카본체인 유지하며 라벨 제거, 일반 탄소/주석 클릭 시 삭제 (우클릭: 단일결합 복귀)',
+  select: '사각 선택/이동/회전: 선택 영역 내부 아무 곳이나 드래그해 이동, 상단 파란 핸들로 회전, Ctrl+C/V 복사·붙여넣기',
+  lasso: '자유형 선택(Lasso): 자유롭게 그려 영역 선택, 선택된 영역 내부 드래그로 이동·회전 (Shift: 추가 선택)',
+  erase: '지우개: 클릭 또는 드래그하며 지나가는 원소·결합·작용기 연속 삭제 (우클릭: 단일결합 복귀)',
   'bond-single': '단일 결합: 클릭 시 120° 연장(삼중결합 끝은 180° 직선), 우클릭 시 지우개 전환',
   'bond-double': '이중 결합: 인접 결합과 끊김 없이 이어지는 이중 결합 생성/토글',
   'bond-triple': '삼중 결합: 단일결합 끝에서 180° 직선 연장, 말단 결합 클릭 시 직선 삼중결합 변환',
@@ -85,7 +87,7 @@ const TOOL_HINTS: Record<ToolType, string> = {
   chain: '탄소 사슬 도구: 드래그하여 원하는 길이의 지그재그 알킬 사슬을 한 번에 그립니다',
   atom: '원자 배치: 클릭/호버+키보드로 치환 (숨겨진 탄소에 C를 한 번 더 입력하면 C/CH₃ 표기 토글)',
   group: '작용기 배치: 원자를 클릭해 작용기 치환 (결합수에 따라 NH₂→NH, OH→O 등 자동 조정)',
-  ring: '고리/스캐폴드: 빈 공간 클릭(배치), 기존 결합 위 클릭(축합 고리), 기존 원자 위 클릭(꼭짓점 결합)',
+  ring: '고리/스캐폴드: 클릭 후 드래그하여 각도 조절(Shift: 자유각) · 결합선 위 드래그 시 축합 방향 전환',
   'charge-plus': '양전하(+): 원자를 클릭해 형식 전하 +1 증가 (암묵적 수소 자동 재계산)',
   'charge-minus': '음전하(−): 원자를 클릭해 형식 전하 −1 감소 (암묵적 수소 자동 재계산)',
   arrow: '반응 화살표(→): 클릭 또는 드래그로 화살표 배치, 화살표 더블클릭으로 위/아래 반응 조건 입력',
@@ -410,6 +412,9 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           case 'v':
             setActiveTool('select');
             break;
+          case 'q':
+            setActiveTool('lasso');
+            break;
           case 'e':
             setActiveTool('erase');
             break;
@@ -721,15 +726,23 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
                 type="button"
                 className={`pal-btn ${activeTool === 'select' ? 'active' : ''}`}
                 onClick={() => setActiveTool('select')}
-                title="선택 / 이동 / 회전 (V)"
+                title="사각 선택 / 이동 / 회전 (V)"
               >
                 <MousePointer2 size={16} />
               </button>
               <button
                 type="button"
+                className={`pal-btn ${activeTool === 'lasso' ? 'active' : ''}`}
+                onClick={() => setActiveTool('lasso')}
+                title="자유형 선택 / Lasso (Q)"
+              >
+                <LassoIcon />
+              </button>
+              <button
+                type="button"
                 className={`pal-btn ${activeTool === 'erase' ? 'active' : ''}`}
                 onClick={() => setActiveTool('erase')}
-                title="지우개 (E / 우클릭 토글)"
+                title="지우개 — 클릭 또는 드래그 삭제 (E / 우클릭 토글)"
               >
                 <Eraser size={16} />
               </button>
