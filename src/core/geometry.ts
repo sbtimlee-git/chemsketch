@@ -348,60 +348,28 @@ function buildPolygonFromVertex0(
   return pts;
 }
 
-/**
- * Build a bicyclic scaffold (naphthalene / quinoline / indole) of EXACT fixed `bondLength`
- * with vertex 0 pinned at `anchorPoint`, extending outward along `outwardAngleRad`.
- */
-function buildBicyclicFromVertex0(
+function buildRawBicyclic(
   kind: 'naphthalene' | 'quinoline' | 'indole',
-  anchorPoint: Point,
-  outwardAngleRad: number,
-  graph: MoleculeGraph,
-  pinnedAtomId?: string,
   bondLength = BOND_LENGTH
-): RingPreview {
+): {
+  rawVerts: Array<{ x: number; y: number; el: string }>;
+  edges: Array<{ from: number; to: number; order: BondOrder }>;
+  naturalAxis: number;
+} {
   const r = bondLength;
   const dx = Math.cos(Math.PI / 6) * r;
   const dy = Math.sin(Math.PI / 6) * r;
 
-  // Define local coordinates with the far-left vertex at (-2*dx, -dy) -> shift so vertex 0 is at (0, 0)
-  // Actually place far-left vertex of benzene (point-left along -X) at (0, 0) so scaffold extends cleanly along +X!
-  let rawVerts: Array<{ x: number; y: number; el: string }>;
-  let edges: Array<{ from: number; to: number; order: BondOrder }>;
-
-  // Benzene ring oriented with vertex 0 at (0, 0) and shared edge (2)-(3) vertical on the right:
-  // v0 = (0, 0)
-  // v1 = (dx, -dy)
-  // v2 = (2*dx, 0) ... wait: for vertical shared edge at x = 2*dx?
-  // Let's keep standard flat-top / point-left hexagon with EXACT side length `r`:
-  // Center of left ring at (r, 0):
-  // v0 = (0, 0)        [angle 180°]
-  // v1 = (r/2, -dx)    [angle 240°]
-  // v2 = (3*r/2, -dx)  [angle 300°]  -- shared edge v2 -> v3 has length 2*dx? No, distance = r!
-  // Let's verify: (3r/2 - r/2) = r; height = dx = r*sqrt(3)/2 -> distance v1-v2 = r!
-  // v3 = (2*r, 0)      [angle 0°]
-  // v4 = (3*r/2, +dx)  [angle 60°]
-  // v5 = (r/2, +dx)    [angle 120°]
-  // Notice EVERY edge of v0..v5 has exact length r!
-  // Now fuse the second ring onto edge v2 (3r/2, -dx) -> v3 (2r, 0) OR onto vertical edge:
-  // Even cleaner: use regular hexagon with vertical shared edge on right, shifted so v0 (leftmost) is at (0,0):
-  // Left ring center at (dx, dy) -> wait: with point-up hexagon of radius r, vertices are at:
-  // (-dx, -dy), (0, -r), (+dx, -dy), (+dx, +dy), (0, +r), (-dx, +dy).
-  // Shift by (+dx, +dy) so v0 = (0, 0), v5 = (0, 2*dy = r), shared edge on right is v2=(2*dx, 0) to v3=(2*dx, r)!
-  // Let's check EVERY edge length:
-  // v0=(0,0) -> v1=(dx,-dy): hypot(dx, dy) = r!
-  // v1=(dx,-dy) -> v2=(2*dx,0): hypot(dx, dy) = r!
-  // v2=(2*dx,0) -> v3=(2*dx,r): length = r!
-  // v3=(2*dx,r) -> v4=(dx,r+dy): hypot(dx, dy) = r!
-  // v4=(dx,r+dy) -> v5=(0,r): hypot(dx, dy) = r!
-  // v5=(0,r) -> v0=(0,0): length = r!
-  // Shift vertically by -dy? No, keep v0=(0,0) so v0 is EXACTLY at (0,0) and shift rotation slightly so centroid aligns along +X!
+  // Upright standard bicyclic with vertical left/shared edges and v0 at (0,0)
   const v0 = { x: 0, y: 0, el: 'C' };
   const v1 = { x: dx, y: -dy, el: 'C' };
   const v2 = { x: 2 * dx, y: 0, el: 'C' };
   const v3 = { x: 2 * dx, y: r, el: 'C' };
   const v4 = { x: dx, y: r + dy, el: 'C' };
   const v5 = { x: 0, y: r, el: 'C' };
+
+  let rawVerts: Array<{ x: number; y: number; el: string }>;
+  let edges: Array<{ from: number; to: number; order: BondOrder }>;
 
   if (kind === 'indole') {
     const pent = buildPolygonOnEdge(v2, v3, 5, -1);
@@ -424,7 +392,6 @@ function buildBicyclicFromVertex0(
       { from: 8, to: 2, order: 1 },
     ];
   } else {
-    // Naphthalene or Quinoline: fuse second 6-ring onto vertical edge v2 -> v3
     const hex2 = buildPolygonOnEdge(v2, v3, 6, -1);
     rawVerts = [
       v0, v1, v2, v3, v4, v5,
@@ -448,7 +415,6 @@ function buildBicyclicFromVertex0(
     ];
   }
 
-  // Align local centroid direction along outwardAngleRad while keeping v0 strictly at (0,0)
   let lcx = 0;
   let lcy = 0;
   for (const rv of rawVerts) {
@@ -457,8 +423,47 @@ function buildBicyclicFromVertex0(
   }
   lcx /= rawVerts.length;
   lcy /= rawVerts.length;
-  const localAxis = Math.atan2(lcy, lcx);
-  const rot = outwardAngleRad - localAxis;
+  const naturalAxis = Math.atan2(lcy, lcx);
+
+  return { rawVerts, edges, naturalAxis };
+}
+
+/**
+ * Default outward angle from vertex 0 so every ring and bicyclic scaffold
+ * spawns completely upright (zero tilt) when placed freely on the canvas:
+ * - 4-ring (cyclobutane): flat horizontal top/bottom, vertical left/right
+ * - 8-ring (cyclooctane): flat horizontal top/bottom, vertical left/right
+ * - 3, 5, 6, 7-rings: symmetric point-up / vertical-sides standard ChemDraw orientation
+ * - bicyclics (naphthalene, quinoline, indole): horizontal axis with vertical shared bond
+ */
+function getDefaultFreeOutwardAngle(templateId: RingTemplateId): number {
+  const spec = RING_TEMPLATES[templateId].spec;
+  if (spec.bicyclic) {
+    return buildRawBicyclic(spec.bicyclic, BOND_LENGTH).naturalAxis;
+  }
+  if (spec.sides === 4) {
+    return Math.PI / 4; // v0 at -135° (top-left) -> flat horizontal/vertical square!
+  }
+  if (spec.sides === 8) {
+    return Math.PI / 2 - Math.PI / 8; // v0 at -112.5° -> flat horizontal top/bottom octagon!
+  }
+  return Math.PI / 2; // point-up symmetric orientation (3, 5, 6, 7-rings)
+}
+
+/**
+ * Build a bicyclic scaffold (naphthalene / quinoline / indole) of EXACT fixed `bondLength`
+ * with vertex 0 pinned at `anchorPoint`, extending outward along `outwardAngleRad`.
+ */
+function buildBicyclicFromVertex0(
+  kind: 'naphthalene' | 'quinoline' | 'indole',
+  anchorPoint: Point,
+  outwardAngleRad: number,
+  graph: MoleculeGraph,
+  pinnedAtomId?: string,
+  bondLength = BOND_LENGTH
+): RingPreview {
+  const { rawVerts, edges, naturalAxis } = buildRawBicyclic(kind, bondLength);
+  const rot = outwardAngleRad - naturalAxis;
   const cosR = Math.cos(rot);
   const sinR = Math.sin(rot);
 
@@ -560,6 +565,7 @@ export function computeRingPlacement(
   const hoveredAtom = findNearestAtom(cursor, graph.atoms, ATOM_HIT_RADIUS + 4);
   const hoveredBond = hoveredAtom ? null : findNearestBond(cursor, graph, BOND_HIT_DISTANCE + 3);
   const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
+  const defaultOutward = getDefaultFreeOutwardAngle(templateId);
 
   if (spec.bicyclic) {
     if (hoveredAtom) {
@@ -573,7 +579,14 @@ export function computeRingPlacement(
         BOND_LENGTH
       );
     }
-    return buildBicyclicFromVertex0(spec.bicyclic, cursor, 0, graph, undefined, BOND_LENGTH);
+    return buildBicyclicFromVertex0(
+      spec.bicyclic,
+      cursor,
+      defaultOutward,
+      graph,
+      undefined,
+      BOND_LENGTH
+    );
   }
 
   if (hoveredBond) {
@@ -627,8 +640,7 @@ export function computeRingPlacement(
     });
   }
 
-  // Pure free placement: vertex 0 pinned at cursor, extending downward (classic point-up 6-ring when outward = +90°!)
-  const defaultOutward = Math.PI / 2;
+  // Pure free placement: vertex 0 pinned at cursor, strictly upright (zero tilt!)
   const pts = buildPolygonFromVertex0(cursor, spec.sides, defaultOutward, BOND_LENGTH);
   return buildRingVerticesAndEdges(templateId, pts, graph, {
     allowSecondarySnap: true,
@@ -696,11 +708,11 @@ export function createRingDragAnchor(
     };
   }
 
-  // Free placement: keep the initial clicked junction point (vertex 0) fixed and swing the ring from it!
+  // Free placement: keep the initial clicked junction point (vertex 0) fixed and swing from upright pose!
   return {
     mode: 'free',
     point: cursor,
-    baseOutwardAngle: spec.bicyclic ? 0 : Math.PI / 2,
+    baseOutwardAngle: getDefaultFreeOutwardAngle(templateId),
     basePreview,
   };
 }
@@ -738,14 +750,15 @@ export function computeRingDragPreview(
     }
   }
 
-  // Atom-attached OR Free junction mode: keep anchor.point (vertex 0) strictly FIXED and swing outward toward cursor!
+  // Atom-attached OR Free junction mode: keep anchor.point (vertex 0) strictly FIXED and snap relative to upright base!
   const rawPointerAngle = Math.atan2(cursor.y - anchor.point.y, cursor.x - anchor.point.x);
-  const targetOutward = freeAngle ? rawPointerAngle : snapAngle(rawPointerAngle, 15);
+  let rawDelta = rawPointerAngle - anchor.baseOutwardAngle;
+  while (rawDelta > Math.PI) rawDelta -= Math.PI * 2;
+  while (rawDelta < -Math.PI) rawDelta += Math.PI * 2;
 
-  let deltaRad = targetOutward - anchor.baseOutwardAngle;
-  while (deltaRad > Math.PI) deltaRad -= Math.PI * 2;
-  while (deltaRad < -Math.PI) deltaRad += Math.PI * 2;
-  const deg = Math.round((deltaRad * 180) / Math.PI);
+  const snappedDelta = freeAngle ? rawDelta : snapAngle(rawDelta, 15);
+  const targetOutward = anchor.baseOutwardAngle + snappedDelta;
+  const deg = Math.round((snappedDelta * 180) / Math.PI);
 
   if (spec.bicyclic) {
     return {

@@ -236,3 +236,143 @@ export function fromMolfile(
 
   return { atoms, bonds, name };
 }
+
+const ATOMIC_NUM_TO_SYMBOL: Record<number, string> = {
+  1: 'H',
+  3: 'Li',
+  5: 'B',
+  6: 'C',
+  7: 'N',
+  8: 'O',
+  9: 'F',
+  11: 'Na',
+  12: 'Mg',
+  14: 'Si',
+  15: 'P',
+  16: 'S',
+  17: 'Cl',
+  19: 'K',
+  20: 'Ca',
+  26: 'Fe',
+  29: 'Cu',
+  30: 'Zn',
+  34: 'Se',
+  35: 'Br',
+  46: 'Pd',
+  53: 'I',
+};
+
+function readXmlAttr(tag: string, name: string): string | null {
+  const re = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, 'i');
+  const m = tag.match(re);
+  return m ? m[1] : null;
+}
+
+/**
+ * Parse ChemDraw CDXML (<CDXML>...</CDXML>) XML text into a MoleculeGraph,
+ * supporting atomic numbers, formal charges, bond orders, and wedge/dash stereo.
+ */
+export function fromCdxml(
+  xmlText: string,
+  centerOn: { x: number; y: number } = { x: 420, y: 280 }
+): MoleculeGraph {
+  const rawNodes: Array<{ cdxId: string; element: string; x: number; y: number; charge: number }> = [];
+  const nodeByCdxId = new Map<string, number>();
+
+  const nodeTagRe = /<n\b[^>]*>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = nodeTagRe.exec(xmlText)) !== null) {
+    const tag = match[0];
+    const id = readXmlAttr(tag, 'id');
+    const posStr = readXmlAttr(tag, 'p');
+    if (!id || !posStr) continue;
+    const parts = posStr.trim().split(/\s+/).map(Number);
+    if (parts.length < 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) continue;
+
+    const elNumStr = readXmlAttr(tag, 'Element');
+    const elNum = elNumStr ? parseInt(elNumStr, 10) : 6;
+    const element = ATOMIC_NUM_TO_SYMBOL[elNum] ?? 'C';
+    const chgStr = readXmlAttr(tag, 'Charge');
+    const charge = chgStr ? parseInt(chgStr, 10) || 0 : 0;
+
+    nodeByCdxId.set(id, rawNodes.length);
+    rawNodes.push({ cdxId: id, element, x: parts[0], y: parts[1], charge });
+  }
+
+  if (rawNodes.length === 0) {
+    throw new Error('유효한 CDXML 원자 데이터가 없습니다.');
+  }
+
+  const rawBonds: Array<{ fromIdx: number; toIdx: number; order: BondOrder; stereo: BondStereo }> = [];
+  const bondTagRe = /<b\b[^>]*>/gi;
+  while ((match = bondTagRe.exec(xmlText)) !== null) {
+    const tag = match[0];
+    const bId = readXmlAttr(tag, 'B');
+    const eId = readXmlAttr(tag, 'E');
+    if (!bId || !eId) continue;
+    let fromIdx = nodeByCdxId.get(bId);
+    let toIdx = nodeByCdxId.get(eId);
+    if (fromIdx === undefined || toIdx === undefined) continue;
+
+    const orderStr = readXmlAttr(tag, 'Order') ?? '1';
+    const order: BondOrder = orderStr === '2' ? 2 : orderStr === '3' ? 3 : 1;
+    const display = (readXmlAttr(tag, 'Display') ?? '').toLowerCase();
+    let stereo: BondStereo = 'none';
+    if (display === 'wedgebegin') {
+      stereo = 'wedge';
+    } else if (display === 'wedgeend') {
+      stereo = 'wedge';
+      [fromIdx, toIdx] = [toIdx, fromIdx];
+    } else if (display === 'wedgedhashbegin' || display === 'hash') {
+      stereo = 'dash';
+    } else if (display === 'wedgedhashend') {
+      stereo = 'dash';
+      [fromIdx, toIdx] = [toIdx, fromIdx];
+    }
+
+    rawBonds.push({ fromIdx, toIdx, order, stereo });
+  }
+
+  let sumLen = 0;
+  let lenCount = 0;
+  for (const b of rawBonds) {
+    const a1 = rawNodes[b.fromIdx];
+    const a2 = rawNodes[b.toIdx];
+    const d = Math.hypot(a2.x - a1.x, a2.y - a1.y);
+    if (d > 1e-3) {
+      sumLen += d;
+      lenCount++;
+    }
+  }
+  const avgBond = lenCount > 0 ? sumLen / lenCount : 14.4;
+  const scale = BOND_LENGTH / avgBond;
+
+  let cx = 0;
+  let cy = 0;
+  for (const n of rawNodes) {
+    cx += n.x;
+    cy += n.y;
+  }
+  cx /= rawNodes.length;
+  cy /= rawNodes.length;
+
+  const ts = Date.now().toString(36);
+  const atoms: Atom[] = rawNodes.map((n, idx) => ({
+    id: `a_${ts}_${idx}`,
+    element: n.element,
+    x: centerOn.x + (n.x - cx) * scale,
+    y: centerOn.y + (n.y - cy) * scale,
+    charge: n.charge,
+  }));
+
+  const bonds: Bond[] = rawBonds.map((b, idx) => ({
+    id: `b_${ts}_${idx}`,
+    from: atoms[b.fromIdx].id,
+    to: atoms[b.toIdx].id,
+    order: b.order,
+    stereo: b.stereo,
+  }));
+
+  return { atoms, bonds, name: 'ChemDraw Structure' };
+}
+

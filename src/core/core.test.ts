@@ -33,7 +33,7 @@ import {
   setAtomElement,
   setAtomSuperatom,
 } from './graphOps';
-import { fromMolfile, toMolfile, toSdf } from './molfile';
+import { fromCdxml, fromMolfile, toMolfile, toSdf } from './molfile';
 import { computeBondPrimitives, exportToSvgString, getAtomRenderLabel } from './svgExport';
 import { MoleculeGraph } from './types';
 
@@ -795,5 +795,47 @@ describe('ChemSketch Core Chemistry Engine', () => {
     const aspRules = evaluateLipinskiRules(aspProps);
     expect(aspProps.lipinskiViolations).toBe(0);
     expect(aspRules.every((r) => r.passed)).toBe(true);
+  });
+
+  it('places cyclobutane, cyclooctane, and bicyclic scaffolds strictly upright (zero tilt) by default', () => {
+    const empty: MoleculeGraph = { atoms: [], bonds: [] };
+
+    // Cyclobutane (4-ring): top edge v0->v1 is strictly horizontal (y0 === y1), right edge v1->v2 strictly vertical (x1 === x2)
+    const sq = computeRingPlacement('cyclobutane', { x: 200, y: 200 }, empty);
+    expect(sq.vertices[0].y).toBeCloseTo(sq.vertices[1].y, 4);
+    expect(sq.vertices[1].x).toBeCloseTo(sq.vertices[2].x, 4);
+
+    // Cyclooctane (8-ring): top edge v0->v1 is strictly horizontal (y0 === y1)
+    const oct = computeRingPlacement('cyclooctane', { x: 200, y: 200 }, empty);
+    expect(oct.vertices[0].y).toBeCloseTo(oct.vertices[1].y, 4);
+
+    // Indole, Naphthalene, Quinoline: left outer edge (v0->v5) & shared edge (v2->v3) are strictly vertical!
+    for (const id of ['indole', 'naphthalene', 'quinoline'] as const) {
+      const bi = computeRingPlacement(id, { x: 200, y: 200 }, empty);
+      expect(bi.vertices[0].x).toBeCloseTo(bi.vertices[5].x, 4);
+      expect(bi.vertices[2].x).toBeCloseTo(bi.vertices[3].x, 4);
+      expect(bi.vertices[2].y).toBeCloseTo(bi.vertices[0].y, 4);
+    }
+  });
+
+  it('parses ChemDraw CDXML clipboard XML into an accurate MoleculeGraph', () => {
+    const sampleCdxml = `<?xml version="1.0" encoding="UTF-8" ?>
+<CDXML>
+  <page id="1">
+    <fragment id="2">
+      <n id="3" p="100 100" />
+      <n id="4" p="114.4 100" />
+      <n id="5" p="121.6 87.53" Element="8" />
+      <b id="6" B="3" E="4" Order="1" />
+      <b id="7" B="4" E="5" Order="2" />
+    </fragment>
+  </page>
+</CDXML>`;
+    const parsed = fromCdxml(sampleCdxml);
+    expect(parsed.atoms).toHaveLength(3);
+    expect(parsed.bonds).toHaveLength(2);
+    expect(parsed.atoms[2].element).toBe('O');
+    expect(parsed.bonds[1].order).toBe(2);
+    expect(computeBasicChemistry(parsed).formula).toBe('C₂H₄O');
   });
 });

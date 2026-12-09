@@ -1,21 +1,40 @@
 import React, { useRef, useState } from 'react';
 import { Check, Copy, Download, FileUp, Image, Loader2, Search, Send, X } from 'lucide-react';
-import { fetchPubChemByName } from '../core/chemEngine';
+import {
+  computeFullProperties,
+  fetchPubChemByName,
+  importMolOrSdf,
+  smilesToGraph,
+} from '../core/chemEngine';
+import { fromCdxml } from '../core/molfile';
 import { exportToPngBlob, exportToSvgString } from '../core/svgExport';
 import { ExportPayload, MoleculeGraph, StereoLabels } from '../core/types';
 
 interface ImportModalProps {
+  hasExistingWork: boolean;
+  useCpkColors: boolean;
   onClose: () => void;
   onImportSmiles: (smiles: string, name?: string) => void;
   onImportMolfile: (molText: string) => void;
   onImportJson: (jsonText: string) => void;
+  onAddGraph: (graph: MoleculeGraph) => void;
+}
+
+interface PendingImportPreview {
+  graph: MoleculeGraph;
+  svg: string;
+  formula: string;
+  mw: number;
 }
 
 export const ImportModal: React.FC<ImportModalProps> = ({
+  hasExistingWork,
+  useCpkColors,
   onClose,
   onImportSmiles,
   onImportMolfile,
   onImportJson,
+  onAddGraph,
 }) => {
   const [tab, setTab] = useState<'pubchem' | 'smiles' | 'mol' | 'file'>('pubchem');
   const [nameQuery, setNameQuery] = useState('');
@@ -23,7 +42,24 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [smilesInput, setSmilesInput] = useState('');
   const [molInput, setMolInput] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [pendingPreview, setPendingPreview] = useState<PendingImportPreview | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openPreviewConfirmation = (graph: MoleculeGraph) => {
+    const props = computeFullProperties(graph);
+    const svg = exportToSvgString(graph, {
+      useCpkColors,
+      transparent: false,
+      padding: 24,
+      stereoLabels: props.stereo,
+    });
+    setPendingPreview({
+      graph,
+      svg,
+      formula: props.formula,
+      mw: props.molecularWeight,
+    });
+  };
 
   const handlePubChemSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,8 +67,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setSearching(true);
     try {
       const res = await fetchPubChemByName(nameQuery);
-      onImportSmiles(res.smiles, res.name);
-      onClose();
+      if (hasExistingWork) {
+        const parsed = smilesToGraph(res.smiles, res.name);
+        openPreviewConfirmation(parsed);
+      } else {
+        onImportSmiles(res.smiles, res.name);
+        onClose();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'PubChem 검색에 실패했습니다.');
     } finally {
@@ -44,8 +85,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     e.preventDefault();
     setError(null);
     try {
-      onImportSmiles(smilesInput);
-      onClose();
+      if (hasExistingWork) {
+        const parsed = smilesToGraph(smilesInput);
+        openPreviewConfirmation(parsed);
+      } else {
+        onImportSmiles(smilesInput);
+        onClose();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'SMILES를 불러오지 못했습니다.');
     }
@@ -55,8 +101,17 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     e.preventDefault();
     setError(null);
     try {
-      onImportMolfile(molInput);
-      onClose();
+      const isCdxml = molInput.includes('<CDXML') || molInput.includes('<cdxml');
+      if (hasExistingWork) {
+        const parsed = isCdxml ? fromCdxml(molInput) : importMolOrSdf(molInput);
+        openPreviewConfirmation(parsed);
+      } else if (isCdxml) {
+        onAddGraph(fromCdxml(molInput));
+        onClose();
+      } else {
+        onImportMolfile(molInput);
+        onClose();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'MOL/SDF 데이터를 불러오지 못했습니다.');
     }
@@ -69,8 +124,30 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     try {
       const text = await file.text();
       const lower = file.name.toLowerCase();
+      if (hasExistingWork) {
+        let parsed: MoleculeGraph;
+        if (lower.endsWith('.json')) {
+          parsed = JSON.parse(text) as MoleculeGraph;
+          if (!Array.isArray(parsed.atoms) || !Array.isArray(parsed.bonds)) {
+            throw new Error('유효한 ChemSketch JSON 형식이 아닙니다.');
+          }
+        } else if (lower.endsWith('.cdxml') || text.includes('<CDXML')) {
+          parsed = fromCdxml(text);
+        } else if (lower.endsWith('.smi') || lower.endsWith('.smiles')) {
+          const firstLine = text.trim().split(/\r?\n/)[0] ?? '';
+          const [smi, ...rest] = firstLine.split(/\s+/);
+          parsed = smilesToGraph(smi, rest.join(' ') || file.name.replace(/\.[^.]+$/, ''));
+        } else {
+          parsed = importMolOrSdf(text);
+        }
+        openPreviewConfirmation(parsed);
+        return;
+      }
+
       if (lower.endsWith('.json')) {
         onImportJson(text);
+      } else if (lower.endsWith('.cdxml') || text.includes('<CDXML')) {
+        onAddGraph(fromCdxml(text));
       } else if (lower.endsWith('.smi') || lower.endsWith('.smiles')) {
         const firstLine = text.trim().split(/\r?\n/)[0] ?? '';
         const [smi, ...rest] = firstLine.split(/\s+/);
@@ -83,6 +160,56 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       setError(err instanceof Error ? err.message : '파일을 읽지 못했습니다.');
     }
   };
+
+  if (pendingPreview) {
+    return (
+      <div className="modal-backdrop" onClick={onClose}>
+        <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-header">
+            <h3>구조 미리보기</h3>
+            <button type="button" className="icon-btn" onClick={onClose}>
+              <X size={16} />
+            </button>
+          </div>
+
+          <div className="modal-body">
+            <div className="import-preview-meta">
+              <strong className="import-preview-name">
+                {pendingPreview.graph.name || 'Molecule'}
+              </strong>
+              <span className="import-preview-stats">
+                {pendingPreview.formula}
+                {pendingPreview.mw > 0 ? ` · ${pendingPreview.mw.toFixed(2)} g/mol` : ''}
+              </span>
+            </div>
+
+            <div
+              className="import-preview-stage"
+              dangerouslySetInnerHTML={{ __html: pendingPreview.svg }}
+            />
+
+            <p className="import-confirm-prompt">해당 구조를 추가하겠습니까?</p>
+
+            <div className="modal-footer">
+              <button type="button" className="btn-secondary" onClick={onClose}>
+                아니오
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  onAddGraph(pendingPreview.graph);
+                  onClose();
+                }}
+              >
+                예
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="modal-backdrop" onClick={onClose}>

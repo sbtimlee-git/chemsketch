@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Copy,
   Download,
   Eraser,
   FlaskConical,
@@ -37,7 +38,7 @@ import {
 import { expandSuperatoms } from '../core/chemistry';
 import { RING_TEMPLATES } from '../core/geometry';
 import { cloneSelection, flipAtoms, rotateAtoms } from '../core/graphOps';
-import { toMolfile, toSdf } from '../core/molfile';
+import { fromCdxml, toMolfile, toSdf } from '../core/molfile';
 import { exportToPngBlob } from '../core/svgExport';
 import { Atom, Bond, CoreRingTemplateId, ExportPayload, MoleculeGraph, RingTemplateId, ToolType } from '../core/types';
 import { ExportModal, ImportModal } from './ImportExportModals';
@@ -126,6 +127,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   const [showImport, setShowImport] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [showExamples, setShowExamples] = useState(false);
+  const [showCopyMenu, setShowCopyMenu] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const canvasAreaRef = useRef<HTMLDivElement | null>(null);
@@ -134,13 +136,15 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     atoms: Atom[];
     bonds: Bond[];
     pasteCount: number;
+    mode: 'mol' | 'image';
     molSignature: string;
+    pngByteSize?: number;
     wroteSystemClipboard: boolean;
   } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2400);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
   }, []);
 
   const getCanvasCenter = useCallback(() => {
@@ -194,6 +198,29 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
       panY: rect.height / 2 - cy * zoom,
     });
   }, []);
+
+  const addGraphCenteredSelected = useCallback(
+    (incoming: MoleculeGraph, toastMsg?: string) => {
+      if (incoming.atoms.length === 0) return;
+      const cx = incoming.atoms.reduce((s, a) => s + a.x, 0) / incoming.atoms.length;
+      const cy = incoming.atoms.reduce((s, a) => s + a.y, 0) / incoming.atoms.length;
+      const center = getCanvasCenter();
+      const offset = { x: center.x - cx, y: center.y - cy };
+
+      const { graph: nextGraph, pastedAtomIds, pastedBondIds } = cloneSelection(
+        graph,
+        incoming.atoms,
+        incoming.bonds,
+        offset
+      );
+      commitGraph(nextGraph);
+      setSelectedAtomIds(pastedAtomIds);
+      setSelectedBondIds(pastedBondIds);
+      setActiveTool('select');
+      showToast(toastMsg ?? `구조를 추가했습니다 (${incoming.name || 'Molecule'})`);
+    },
+    [graph, getCanvasCenter, commitGraph, showToast]
+  );
 
   const loadSmiles = useCallback(
     (smi: string, name?: string) => {
@@ -386,7 +413,95 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     setHistoryIdx((idx) => Math.min(history.length - 1, idx + 1));
   }, [history.length]);
 
-  // Global shortcuts: Undo/Redo, Copy/Paste (Ctrl+C / Ctrl+V), and Tool hotkeys
+  const getCopySubGraph = useCallback((): { atoms: Atom[]; bonds: Bond[]; subGraph: MoleculeGraph } | null => {
+    if (graph.atoms.length === 0) return null;
+    const targetAtomSet =
+      selectedAtomIds.size > 0 ? selectedAtomIds : new Set(graph.atoms.map((a) => a.id));
+    const copiedAtoms = graph.atoms.filter((a) => targetAtomSet.has(a.id));
+    if (copiedAtoms.length === 0) return null;
+    const copiedBonds = graph.bonds.filter(
+      (b) => targetAtomSet.has(b.from) && targetAtomSet.has(b.to)
+    );
+    return {
+      atoms: copiedAtoms,
+      bonds: copiedBonds,
+      subGraph: { atoms: copiedAtoms, bonds: copiedBonds, name: graph.name },
+    };
+  }, [graph, selectedAtomIds]);
+
+  const copyStructureAsImage = useCallback(() => {
+    const target = getCopySubGraph();
+    if (!target) return;
+    const molfile = toMolfile(target.subGraph);
+    const clipEntry: {
+      atoms: Atom[];
+      bonds: Bond[];
+      pasteCount: number;
+      mode: 'mol' | 'image';
+      molSignature: string;
+      pngByteSize?: number;
+      wroteSystemClipboard: boolean;
+    } = {
+      atoms: target.atoms,
+      bonds: target.bonds,
+      pasteCount: 0,
+      mode: 'image',
+      molSignature: molfile,
+      wroteSystemClipboard: false,
+    };
+    clipboardRef.current = clipEntry;
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+      // Write ONLY image/png (NO text/plain) so PowerPoint, Word, Slides, Notion ALWAYS paste an image!
+      const pngPromise = exportToPngBlob(target.subGraph, {
+        useCpkColors,
+        transparent: true,
+        scale: 3,
+        stereoLabels: showStereoLabels ? properties.stereo : undefined,
+      }).then((blob) => {
+        clipEntry.pngByteSize = blob.size;
+        return blob;
+      });
+      navigator.clipboard
+        .write([new ClipboardItem({ 'image/png': pngPromise })])
+        .then(() => {
+          clipEntry.wroteSystemClipboard = true;
+          showToast('PPT / 문서용 이미지로 복사했습니다 (PowerPoint에서 Ctrl+V)');
+        })
+        .catch(() => {
+          showToast('이미지 복사에 실패했습니다. 브라우저 클립보드 권한을 확인해주세요.');
+        });
+    } else {
+      showToast('이 브라우저에서는 PNG 이미지 클립보드 복사를 지원하지 않습니다.');
+    }
+  }, [getCopySubGraph, useCpkColors, showStereoLabels, properties.stereo, showToast]);
+
+  const copyStructureAsMol = useCallback(() => {
+    const target = getCopySubGraph();
+    if (!target) return;
+    const molfile = toMolfile(target.subGraph);
+    const clipEntry = {
+      atoms: target.atoms,
+      bonds: target.bonds,
+      pasteCount: 0,
+      mode: 'mol' as const,
+      molSignature: molfile,
+      wroteSystemClipboard: false,
+    };
+    clipboardRef.current = clipEntry;
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(molfile)
+        .then(() => {
+          clipEntry.wroteSystemClipboard = true;
+        })
+        .catch(() => {});
+    }
+    showToast(`${target.atoms.length}개 원자 복사됨 (ChemDraw · 내부 붙여넣기 / PPT 이미지는 Ctrl+Shift+C)`);
+  }, [getCopySubGraph, showToast]);
+
+  // Global shortcuts: Undo/Redo, Copy/Paste (Ctrl+C / Ctrl+Shift+C / Ctrl+V), and Tool hotkeys
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -408,69 +523,11 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
         if (graph.atoms.length === 0) return;
-        const targetAtomSet =
-          selectedAtomIds.size > 0 ? selectedAtomIds : new Set(graph.atoms.map((a) => a.id));
-        const copiedAtoms = graph.atoms.filter((a) => targetAtomSet.has(a.id));
-        const copiedBonds = graph.bonds.filter(
-          (b) => targetAtomSet.has(b.from) && targetAtomSet.has(b.to)
-        );
-        if (copiedAtoms.length > 0) {
-          e.preventDefault();
-          const subGraph: MoleculeGraph = {
-            atoms: copiedAtoms,
-            bonds: copiedBonds,
-            name: graph.name,
-          };
-          const molfile = toMolfile(subGraph);
-          const clipEntry = {
-            atoms: copiedAtoms,
-            bonds: copiedBonds,
-            pasteCount: 0,
-            molSignature: molfile,
-            wroteSystemClipboard: false,
-          };
-          clipboardRef.current = clipEntry;
-
-          // Write BOTH high-DPI transparent PNG (PowerPoint / Word / Slides)
-          // AND MDL V2000 MOLfile text (ChemDraw / MarvinSketch / Ketcher) to system clipboard!
-          if (typeof navigator !== 'undefined' && navigator.clipboard) {
-            if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
-              const pngPromise = exportToPngBlob(subGraph, {
-                useCpkColors,
-                transparent: true,
-                scale: 3,
-                stereoLabels: showStereoLabels ? properties.stereo : undefined,
-              });
-              const textBlob = new Blob([molfile], { type: 'text/plain' });
-              navigator.clipboard
-                .write([
-                  new ClipboardItem({
-                    'image/png': pngPromise,
-                    'text/plain': textBlob,
-                  }),
-                ])
-                .then(() => {
-                  clipEntry.wroteSystemClipboard = true;
-                })
-                .catch(() => {
-                  navigator.clipboard
-                    .writeText(molfile)
-                    .then(() => {
-                      clipEntry.wroteSystemClipboard = true;
-                    })
-                    .catch(() => {});
-                });
-            } else if (navigator.clipboard.writeText) {
-              navigator.clipboard
-                .writeText(molfile)
-                .then(() => {
-                  clipEntry.wroteSystemClipboard = true;
-                })
-                .catch(() => {});
-            }
-          }
-
-          showToast(`${copiedAtoms.length}개 원자 복사됨 (PPT 이미지 · ChemDraw MOL)`);
+        e.preventDefault();
+        if (e.shiftKey) {
+          copyStructureAsImage();
+        } else {
+          copyStructureAsMol();
         }
         return;
       }
@@ -508,7 +565,8 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
       }
     };
 
-    // Native paste listener handles BOTH internal Ctrl+V AND external ChemDraw/MOL/SMILES paste
+    // Native paste listener: strictly matches our own signature for internal paste,
+    // and parses external CDXML / MDL MOL / SMILES from ChemDraw, PubChem, etc.
     const onPaste = (e: ClipboardEvent) => {
       const activeEl = document.activeElement as HTMLElement | null;
       if (
@@ -520,16 +578,45 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         return;
       }
 
-      const rawText = e.clipboardData?.getData('text/plain') ?? '';
-      const trimmed = rawText.trim();
+      const cd = e.clipboardData;
+      const plainText = cd?.getData('text/plain') ?? '';
+      const trimmed = plainText.trim();
+      const xmlText =
+        cd?.getData('chemical/x-cdxml') ||
+        cd?.getData('text/xml') ||
+        cd?.getData('application/xml') ||
+        '';
+      const molMime = cd?.getData('chemical/x-mdl-molfile') || '';
+      const files = Array.from(cd?.files ?? []);
+      const types = Array.from(cd?.types ?? []);
       const clip = clipboardRef.current;
 
-      // 1. Internal lossless paste if clipboard matches our last copied MOLfile (or system clipboard write was blocked)
-      if (
-        clip &&
-        clip.atoms.length > 0 &&
-        (!trimmed || !clip.wroteSystemClipboard || trimmed === clip.molSignature.trim())
-      ) {
+      // 1. Exact match to our own internal MOL copy or PNG image copy
+      const matchesOwnMol =
+        Boolean(clip && clip.atoms.length > 0 && clip.mode === 'mol' && trimmed && trimmed === clip.molSignature.trim());
+      const matchesOwnImage =
+        Boolean(
+          clip &&
+            clip.atoms.length > 0 &&
+            clip.mode === 'image' &&
+            !trimmed &&
+            !xmlText.trim() &&
+            files.length === 1 &&
+            clip.pngByteSize !== undefined &&
+            files[0].size === clip.pngByteSize
+        );
+      const emptyClipboardLocalFallback =
+        Boolean(
+          clip &&
+            clip.atoms.length > 0 &&
+            !clip.wroteSystemClipboard &&
+            !trimmed &&
+            !xmlText.trim() &&
+            files.length === 0 &&
+            types.length === 0
+        );
+
+      if (clip && (matchesOwnMol || matchesOwnImage || emptyClipboardLocalFallback)) {
         e.preventDefault();
         clip.pasteCount += 1;
         const offset = { x: 30 * clip.pasteCount, y: 30 * clip.pasteCount };
@@ -547,55 +634,71 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         return;
       }
 
-      if (!trimmed) return;
-
-      // 2. External MDL MOLfile / SDF copied from ChemDraw, MarvinSketch, Ketcher, etc.
-      if (rawText.includes('V2000') || rawText.includes('V3000') || rawText.includes('M  END')) {
+      // 2. External ChemDraw CDXML (<CDXML ...>)
+      const cdxmlCandidate = xmlText.includes('<CDXML') || xmlText.includes('<cdxml')
+        ? xmlText
+        : plainText.includes('<CDXML') || plainText.includes('<cdxml')
+        ? plainText
+        : '';
+      if (cdxmlCandidate) {
         try {
-          const parsed = importMolOrSdf(rawText, getCanvasCenter());
+          const parsed = fromCdxml(cdxmlCandidate, getCanvasCenter());
           if (parsed.atoms.length > 0) {
             e.preventDefault();
-            const { graph: nextGraph, pastedAtomIds, pastedBondIds } = cloneSelection(
-              graph,
-              parsed.atoms,
-              parsed.bonds,
-              { x: 0, y: 0 }
-            );
-            commitGraph(nextGraph);
-            setSelectedAtomIds(pastedAtomIds);
-            setSelectedBondIds(pastedBondIds);
-            setActiveTool('select');
-            showToast('외부 구조(MOL)를 붙여넣었습니다.');
+            addGraphCenteredSelected(parsed, 'ChemDraw(CDXML) 구조를 붙여넣었습니다.');
             return;
           }
         } catch {
-          // Ignore malformed MOL text
+          // Ignore malformed CDXML
         }
       }
 
-      // 3. External SMILES string copied from ChemDraw (Copy as SMILES), PubChem, RDKit, etc.
-      const firstLine = trimmed.split(/\r?\n/)[0]?.trim() ?? '';
-      const candidateSmiles = firstLine.split(/\s+/)[0] ?? '';
-      if (candidateSmiles.length >= 2 && candidateSmiles.length <= 500 && !trimmed.includes('\n')) {
+      // 3. External MDL MOLfile / SDF (ChemDraw Copy As MOL Text, MarvinSketch, Ketcher, etc.)
+      const molCandidate = molMime || plainText;
+      if (
+        molCandidate.includes('V2000') ||
+        molCandidate.includes('V3000') ||
+        molCandidate.includes('M  END')
+      ) {
         try {
-          const parsed = smilesToGraph(candidateSmiles, undefined, getCanvasCenter());
+          const parsed = importMolOrSdf(molCandidate, getCanvasCenter());
           if (parsed.atoms.length > 0) {
             e.preventDefault();
-            const { graph: nextGraph, pastedAtomIds, pastedBondIds } = cloneSelection(
-              graph,
-              parsed.atoms,
-              parsed.bonds,
-              { x: 0, y: 0 }
-            );
-            commitGraph(nextGraph);
-            setSelectedAtomIds(pastedAtomIds);
-            setSelectedBondIds(pastedBondIds);
-            setActiveTool('select');
-            showToast('외부 구조(SMILES)를 붙여넣었습니다.');
+            addGraphCenteredSelected(parsed, '외부 구조(MOL)를 붙여넣었습니다.');
+            return;
           }
         } catch {
-          // Not a valid SMILES string; ignore
+          // Ignore malformed MOL
         }
+      }
+
+      // 4. External SMILES string (ChemDraw Copy As SMILES, PubChem, RDKit, etc.)
+      if (trimmed) {
+        const firstLine = trimmed.split(/\r?\n/)[0]?.trim() ?? '';
+        const candidateSmiles = firstLine.split(/\s+/)[0] ?? '';
+        if (candidateSmiles.length >= 2 && candidateSmiles.length <= 500 && !trimmed.includes('\n')) {
+          try {
+            const parsed = smilesToGraph(candidateSmiles, undefined, getCanvasCenter());
+            if (parsed.atoms.length > 0) {
+              e.preventDefault();
+              addGraphCenteredSelected(parsed, '외부 구조(SMILES)를 붙여넣었습니다.');
+              return;
+            }
+          } catch {
+            // Not a valid SMILES string
+          }
+        }
+      }
+
+      // 5. External binary/image-only clipboard (e.g. ChemDraw default Ctrl+C binary CDX + PNG)
+      const hasExternalImageOrBinary =
+        files.length > 0 ||
+        types.some((t) => t.startsWith('image/') || t.toLowerCase().includes('cdx'));
+      if (hasExternalImageOrBinary) {
+        e.preventDefault();
+        showToast(
+          'ChemDraw 기본 복사(CDX)는 브라우저에서 읽을 수 없습니다. ChemDraw에서 [Copy As → SMILES / MOL Text] 후 붙여넣어 주세요.'
+        );
       }
     };
 
@@ -609,12 +712,11 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     undo,
     redo,
     graph,
-    selectedAtomIds,
     commitGraph,
     showToast,
-    useCpkColors,
-    showStereoLabels,
-    properties.stereo,
+    copyStructureAsImage,
+    copyStructureAsMol,
+    addGraphCenteredSelected,
     getCanvasCenter,
   ]);
 
@@ -848,6 +950,68 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
                     <span className="tag">{ex.category}</span>
                   </button>
                 ))}
+              </div>
+            )}
+          </div>
+
+          <div className="dropdown-wrap">
+            <button
+              type="button"
+              className="tool-chip"
+              onClick={() => setShowCopyMenu((v) => !v)}
+              disabled={graph.atoms.length === 0}
+              title="PowerPoint 이미지 또는 ChemDraw MOL 형식으로 복사"
+            >
+              <Copy size={14} />
+              <span>복사 ▾</span>
+            </button>
+            {showCopyMenu && (
+              <div className="dropdown-menu" onMouseLeave={() => setShowCopyMenu(false)}>
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  onClick={() => {
+                    copyStructureAsImage();
+                    setShowCopyMenu(false);
+                  }}
+                >
+                  <div>
+                    <strong>PPT / 문서 이미지 복사</strong>
+                    <div className="muted">투명 배경 고해상도 PNG (PowerPoint Ctrl+V)</div>
+                  </div>
+                  <span className="tag">Ctrl+Shift+C</span>
+                </button>
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  onClick={() => {
+                    copyStructureAsMol();
+                    setShowCopyMenu(false);
+                  }}
+                >
+                  <div>
+                    <strong>ChemDraw 구조 복사</strong>
+                    <div className="muted">MDL V2000 MOL (ChemDraw · 내부 붙여넣기)</div>
+                  </div>
+                  <span className="tag">Ctrl+C</span>
+                </button>
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  onClick={() => {
+                    if (properties.smiles && navigator.clipboard?.writeText) {
+                      navigator.clipboard.writeText(properties.smiles).catch(() => {});
+                      showToast('Isomeric SMILES를 복사했습니다.');
+                    }
+                    setShowCopyMenu(false);
+                  }}
+                >
+                  <div>
+                    <strong>SMILES 복사</strong>
+                    <div className="muted">입체화학 포함 Isomeric SMILES</div>
+                  </div>
+                  <span className="tag">Text</span>
+                </button>
               </div>
             )}
           </div>
@@ -1123,10 +1287,13 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
       {showImport && (
         <ImportModal
+          hasExistingWork={hasAnyContent}
+          useCpkColors={useCpkColors}
           onClose={() => setShowImport(false)}
           onImportSmiles={loadSmiles}
           onImportMolfile={loadMolfile}
           onImportJson={loadJson}
+          onAddGraph={(g) => addGraphCenteredSelected(g)}
         />
       )}
 
