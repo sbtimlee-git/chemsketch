@@ -31,6 +31,7 @@ import {
   cycleOrSetBond,
   deleteAnnotation,
   deleteAtomsAndBonds,
+  eraseAlongSegment,
   eraseAtomSmart,
   expandSingleSuperatom,
   getSelectionCentroid,
@@ -97,9 +98,12 @@ interface RingDragState {
 }
 
 interface EraseDragState {
+  startWorld: Point;
+  lastWorld: Point;
   workingGraph: MoleculeGraph;
-  touchedIds: Set<string>;
+  strippedProtectedIds: Set<string>;
   changed: boolean;
+  hasDragged: boolean;
   trail: Point[];
 }
 
@@ -204,38 +208,6 @@ function getBondParams(tool: ToolType): { order: BondOrder; stereo: BondStereo }
   }
 }
 
-/**
- * Apply a single eraser hit at `worldPt` during a click or continuous drag sweep,
- * skipping IDs already touched in the current stroke so chain-preserving smart erase
- * strips a heteroatom/group to Carbon once without destroying the Carbon on the next pixel.
- */
-function applyEraseAtPoint(
-  currentGraph: MoleculeGraph,
-  worldPt: Point,
-  touchedIds: Set<string>
-): { nextGraph: MoleculeGraph; didErase: boolean } {
-  const hitAtom = findNearestAtom(worldPt, currentGraph.atoms, ATOM_HIT_RADIUS);
-  if (hitAtom && !touchedIds.has(hitAtom.id)) {
-    touchedIds.add(hitAtom.id);
-    return { nextGraph: eraseAtomSmart(currentGraph, hitAtom.id), didErase: true };
-  }
-  const hitBond = hitAtom ? null : findNearestBond(worldPt, currentGraph, BOND_HIT_DISTANCE + 2);
-  if (hitBond && !touchedIds.has(hitBond.id)) {
-    touchedIds.add(hitBond.id);
-    return {
-      nextGraph: deleteAtomsAndBonds(currentGraph, new Set(), new Set([hitBond.id])),
-      didErase: true,
-    };
-  }
-  const hitAnn =
-    hitAtom || hitBond ? null : findNearestAnnotation(worldPt, currentGraph.annotations);
-  if (hitAnn && !touchedIds.has(hitAnn.id)) {
-    touchedIds.add(hitAnn.id);
-    return { nextGraph: deleteAnnotation(currentGraph, hitAnn.id), didErase: true };
-  }
-  return { nextGraph: currentGraph, didErase: false };
-}
-
 export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   graph,
   activeTool,
@@ -255,6 +227,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   onCommitGraph,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const eraseDragRef = useRef<EraseDragState | null>(null);
   const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
   const [hoveredAtomId, setHoveredAtomId] = useState<string | null>(null);
   const [hoveredBondId, setHoveredBondId] = useState<string | null>(null);
@@ -263,7 +236,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
   const [bondDrag, setBondDrag] = useState<BondDragState | null>(null);
   const [ringDrag, setRingDrag] = useState<RingDragState | null>(null);
-  const [eraseDrag, setEraseDrag] = useState<EraseDragState | null>(null);
+  const [eraseTrail, setEraseTrail] = useState<Point[] | null>(null);
   const [chainDrag, setChainDrag] = useState<ChainDragState | null>(null);
   const [arrowDrag, setArrowDrag] = useState<ArrowDragState | null>(null);
   const [moveDrag, setMoveDrag] = useState<MoveDragState | null>(null);
@@ -404,7 +377,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         onSelectionChange(new Set(), new Set());
         setBondDrag(null);
         setRingDrag(null);
-        setEraseDrag(null);
+        eraseDragRef.current = null;
+        setEraseTrail(null);
         setChainDrag(null);
         setArrowDrag(null);
         setMarquee(null);
@@ -473,7 +447,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     e.preventDefault();
     setBondDrag(null);
     setRingDrag(null);
-    setEraseDrag(null);
+    eraseDragRef.current = null;
+    setEraseTrail(null);
     setChainDrag(null);
     setArrowDrag(null);
     setMarquee(null);
@@ -593,19 +568,48 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    // Eraser tool: start continuous drag-to-erase brush stroke!
+    // Eraser tool: single-click smart erase + ref-backed continuous sweep erase
     if (activeTool === 'erase') {
-      const touchedIds = new Set<string>();
-      const { nextGraph, didErase } = applyEraseAtPoint(displayGraph, worldPt, touchedIds);
-      if (didErase) {
-        setLiveGraphOverride(nextGraph);
+      let working = displayGraph;
+      let changed = false;
+      const strippedProtectedIds = new Set<string>();
+
+      const eraseAtomHit = findNearestAtom(worldPt, working.atoms, ATOM_HIT_RADIUS + 2);
+      const eraseBondHit = eraseAtomHit
+        ? null
+        : findNearestBond(worldPt, working, BOND_HIT_DISTANCE + 2);
+      const eraseAnnHit =
+        eraseAtomHit || eraseBondHit ? null : findNearestAnnotation(worldPt, working.annotations);
+
+      if (eraseAtomHit) {
+        working = eraseAtomSmart(working, eraseAtomHit.id);
+        changed = true;
+        // If smart-erase stripped heteroatom/group -> skeletal C (keeping the atom),
+        // protect it briefly from micro-jitter until the cursor leaves its radius.
+        if (working.atoms.some((a) => a.id === eraseAtomHit.id)) {
+          strippedProtectedIds.add(eraseAtomHit.id);
+        }
+      } else if (eraseBondHit) {
+        working = deleteAtomsAndBonds(working, new Set(), new Set([eraseBondHit.id]));
+        changed = true;
+      } else if (eraseAnnHit) {
+        working = deleteAnnotation(working, eraseAnnHit.id);
+        changed = true;
       }
-      setEraseDrag({
-        workingGraph: nextGraph,
-        touchedIds,
-        changed: didErase,
+
+      if (changed) {
+        setLiveGraphOverride(working);
+      }
+      eraseDragRef.current = {
+        startWorld: worldPt,
+        lastWorld: worldPt,
+        workingGraph: working,
+        strippedProtectedIds,
+        changed,
+        hasDragged: false,
         trail: [worldPt],
-      });
+      };
+      setEraseTrail([worldPt]);
       return;
     }
 
@@ -727,38 +731,33 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     const worldPt = clientToWorld(e.clientX, e.clientY);
     setCursorWorld(worldPt);
 
-    // Continuous drag-to-erase brush
-    if (eraseDrag) {
-      const prevPt = eraseDrag.trail[eraseDrag.trail.length - 1] ?? worldPt;
-      const stepDist = dist(prevPt, worldPt);
-      const samples = Math.max(1, Math.min(8, Math.ceil(stepDist / 8)));
+    // Continuous drag-to-erase brush (synchronous ref prevents stale React state resurrection!)
+    const activeErase = eraseDragRef.current;
+    if (activeErase) {
+      if (!activeErase.hasDragged && dist(activeErase.startWorld, worldPt) >= 8) {
+        activeErase.hasDragged = true;
+      }
 
-      let working = eraseDrag.workingGraph;
-      let changed = eraseDrag.changed;
-      for (let i = 1; i <= samples; i++) {
-        const t = i / samples;
-        const samplePt = {
-          x: prevPt.x + (worldPt.x - prevPt.x) * t,
-          y: prevPt.y + (worldPt.y - prevPt.y) * t,
-        };
-        const res = applyEraseAtPoint(working, samplePt, eraseDrag.touchedIds);
+      if (activeErase.hasDragged) {
+        const res = eraseAlongSegment(
+          activeErase.workingGraph,
+          activeErase.lastWorld,
+          worldPt,
+          activeErase.strippedProtectedIds
+        );
         if (res.didErase) {
-          working = res.nextGraph;
-          changed = true;
+          activeErase.workingGraph = res.nextGraph;
+          activeErase.changed = true;
+          setLiveGraphOverride(activeErase.workingGraph);
         }
       }
 
-      if (changed) {
-        setLiveGraphOverride(working);
+      activeErase.lastWorld = worldPt;
+      const lastTrailPt = activeErase.trail[activeErase.trail.length - 1];
+      if (!lastTrailPt || dist(lastTrailPt, worldPt) >= 3) {
+        activeErase.trail = [...activeErase.trail.slice(-28), worldPt];
+        setEraseTrail(activeErase.trail);
       }
-      const nextTrail =
-        stepDist >= 3 ? [...eraseDrag.trail.slice(-28), worldPt] : eraseDrag.trail;
-      setEraseDrag({
-        ...eraseDrag,
-        workingGraph: working,
-        changed,
-        trail: nextTrail,
-      });
       return;
     }
 
@@ -925,12 +924,14 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    if (eraseDrag) {
-      if (eraseDrag.changed) {
-        onCommitGraph(eraseDrag.workingGraph);
-      }
+    const activeErase = eraseDragRef.current;
+    if (activeErase) {
+      eraseDragRef.current = null;
+      setEraseTrail(null);
       setLiveGraphOverride(null);
-      setEraseDrag(null);
+      if (activeErase.changed) {
+        onCommitGraph(activeErase.workingGraph);
+      }
       return;
     }
 
@@ -1324,6 +1325,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onPointerLeave={() => {
           setCursorWorld(null);
           setHoveredAtomId(null);
@@ -1548,9 +1550,9 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           {annotations.map(renderAnnotation)}
 
           {/* Eraser Sweep Brush Trail */}
-          {eraseDrag && eraseDrag.trail.length >= 2 && (
+          {eraseTrail && eraseTrail.length >= 2 && (
             <polyline
-              points={eraseDrag.trail.map((p) => `${p.x},${p.y}`).join(' ')}
+              points={eraseTrail.map((p) => `${p.x},${p.y}`).join(' ')}
               fill="none"
               stroke="#ef4444"
               strokeWidth={10}

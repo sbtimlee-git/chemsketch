@@ -32,6 +32,45 @@ export function distanceToSegment(p: Point, a: Point, b: Point): number {
   return Math.hypot(p.x - projX, p.y - projY);
 }
 
+function cross2(a: Point, b: Point, c: Point): number {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+function onSegmentBounds(p: Point, a: Point, b: Point): boolean {
+  return (
+    p.x >= Math.min(a.x, b.x) - 1e-6 &&
+    p.x <= Math.max(a.x, b.x) + 1e-6 &&
+    p.y >= Math.min(a.y, b.y) - 1e-6 &&
+    p.y <= Math.max(a.y, b.y) + 1e-6
+  );
+}
+
+function segmentsIntersect(p1: Point, p2: Point, q1: Point, q2: Point): boolean {
+  const d1 = cross2(q1, q2, p1);
+  const d2 = cross2(q1, q2, p2);
+  const d3 = cross2(p1, p2, q1);
+  const d4 = cross2(p1, p2, q2);
+
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    return true;
+  }
+  if (Math.abs(d1) < 1e-6 && onSegmentBounds(p1, q1, q2)) return true;
+  if (Math.abs(d2) < 1e-6 && onSegmentBounds(p2, q1, q2)) return true;
+  if (Math.abs(d3) < 1e-6 && onSegmentBounds(q1, p1, p2)) return true;
+  if (Math.abs(d4) < 1e-6 && onSegmentBounds(q2, p1, p2)) return true;
+  return false;
+}
+
+export function segmentToSegmentDistance(p1: Point, p2: Point, q1: Point, q2: Point): number {
+  if (segmentsIntersect(p1, p2, q1, q2)) return 0;
+  return Math.min(
+    distanceToSegment(p1, q1, q2),
+    distanceToSegment(p2, q1, q2),
+    distanceToSegment(q1, p1, p2),
+    distanceToSegment(q2, p1, p2)
+  );
+}
+
 export function findNearestAtom(
   p: Point,
   atoms: Atom[],

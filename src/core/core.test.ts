@@ -21,6 +21,8 @@ import {
   applyRingPreview,
   cloneSelection,
   cycleOrSetBond,
+  deleteAtomsAndBonds,
+  eraseAlongSegment,
   eraseAtomSmart,
   flipAtoms,
   rotateAtoms,
@@ -599,5 +601,67 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(entries[1].properties.molecularWeight).toBeCloseTo(117.15, 1);
     expect(entries[1].atomIds).toHaveLength(9);
     expect(entries[1].properties.valenceWarnings).toHaveLength(0);
+  });
+
+  it('prunes newly-orphaned skeletal carbons (no ghost CH4) and sweeps cleanly without skipping on fast drags', () => {
+    // 1. Deleting the single bond of ethane (C-C) removes both orphaned carbons (0 ghost CH4 left!)
+    const ethane: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 100, y: 100, charge: 0 },
+        { id: 'c1', element: 'C', x: 146, y: 100, charge: 0 },
+      ],
+      bonds: [{ id: 'b1', from: 'c0', to: 'c1', order: 1, stereo: 'none' }],
+    };
+    const afterBondDelete = deleteAtomsAndBonds(ethane, new Set(), new Set(['b1']));
+    expect(afterBondDelete.atoms).toHaveLength(0);
+    expect(afterBondDelete.bonds).toHaveLength(0);
+
+    // 2. Deleting one carbon of ethane also prunes its orphaned partner (no ghost CH4!)
+    const afterAtomDelete = eraseAtomSmart(ethane, 'c1');
+    expect(afterAtomDelete.atoms).toHaveLength(0);
+    expect(afterAtomDelete.bonds).toHaveLength(0);
+
+    // 3. Fast single-segment swipe across a terminal OH and its bond (C-OH) leaves 0 atoms (no CH4!)
+    const methanol: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 100, y: 100, charge: 0 },
+        { id: 'o1', element: 'O', x: 146, y: 100, charge: 0 },
+      ],
+      bonds: [{ id: 'b1', from: 'c0', to: 'o1', order: 1, stereo: 'none' }],
+    };
+    const protectedIds = new Set<string>();
+    const sweepRes = eraseAlongSegment(methanol, { x: 80, y: 100 }, { x: 170, y: 100 }, protectedIds);
+    expect(sweepRes.didErase).toBe(true);
+    expect(sweepRes.nextGraph.atoms).toHaveLength(0);
+    expect(sweepRes.nextGraph.bonds).toHaveLength(0);
+
+    // 4. Sweeping over a standalone isolated CH4 immediately deletes it
+    const methane: MoleculeGraph = {
+      atoms: [{ id: 'm0', element: 'C', x: 200, y: 200, charge: 0 }],
+      bonds: [],
+    };
+    const ch4Res = eraseAlongSegment(methane, { x: 150, y: 200 }, { x: 260, y: 200 }, new Set());
+    expect(ch4Res.didErase).toBe(true);
+    expect(ch4Res.nextGraph.atoms).toHaveLength(0);
+
+    // 5. Fast multi-pass zigzag sweep across a Benzene ring removes every atom & bond completely
+    let benz: MoleculeGraph = { atoms: [], bonds: [] };
+    benz = applyRingPreview(benz, computeRingPlacement('benzene', { x: 300, y: 300 }, benz));
+    const xs = benz.atoms.map((a) => a.x);
+    const ys = benz.atoms.map((a) => a.y);
+    const minX = Math.min(...xs) - 20;
+    const maxX = Math.max(...xs) + 20;
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const midY = (minY + maxY) / 2;
+
+    const benzProt = new Set<string>();
+    let cur = benz;
+    cur = eraseAlongSegment(cur, { x: minX, y: minY + 12 }, { x: maxX, y: minY + 12 }, benzProt).nextGraph;
+    cur = eraseAlongSegment(cur, { x: maxX, y: minY + 12 }, { x: minX, y: midY }, benzProt).nextGraph;
+    cur = eraseAlongSegment(cur, { x: minX, y: midY }, { x: maxX, y: maxY - 12 }, benzProt).nextGraph;
+    cur = eraseAlongSegment(cur, { x: maxX, y: maxY - 12 }, { x: minX, y: maxY - 12 }, benzProt).nextGraph;
+    expect(cur.atoms).toHaveLength(0);
+    expect(cur.bonds).toHaveLength(0);
   });
 });

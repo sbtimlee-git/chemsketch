@@ -1,7 +1,16 @@
 import { expandSuperatoms } from './chemistry';
 import { getBondOrderSum } from './elements';
 import { NATIVE_ELEMENT_GROUPS } from './functionalGroups';
-import { findNearestAtom, RingPreview, SNAP_MERGE_RADIUS } from './geometry';
+import {
+  ATOM_HIT_RADIUS,
+  BOND_HIT_DISTANCE,
+  dist,
+  distanceToSegment,
+  findNearestAtom,
+  RingPreview,
+  segmentToSegmentDistance,
+  SNAP_MERGE_RADIUS,
+} from './geometry';
 import { Atom, Bond, BondOrder, BondStereo, CanvasAnnotation, MoleculeGraph, Point } from './types';
 
 let idSeq = 1;
@@ -331,17 +340,156 @@ export function deleteAtomsAndBonds(
   atomIds: Set<string>,
   bondIds: Set<string>
 ): MoleculeGraph {
-  const remainingAtoms = graph.atoms.filter((a) => !atomIds.has(a.id));
+  // Track atoms that were bonded before deletion so we can prune unlabeled skeletal carbons
+  // that drop from degree >= 1 to degree 0 (preventing stray ghost CH₄ atoms).
+  const previouslyBonded = new Set<string>();
+  for (const b of graph.bonds) {
+    previouslyBonded.add(b.from);
+    previouslyBonded.add(b.to);
+  }
+
+  let remainingAtoms = graph.atoms.filter((a) => !atomIds.has(a.id));
   const remainingAtomSet = new Set(remainingAtoms.map((a) => a.id));
   const remainingBonds = graph.bonds.filter(
     (b) => !bondIds.has(b.id) && remainingAtomSet.has(b.from) && remainingAtomSet.has(b.to)
   );
+
+  const stillBonded = new Set<string>();
+  for (const b of remainingBonds) {
+    stillBonded.add(b.from);
+    stillBonded.add(b.to);
+  }
+
+  remainingAtoms = remainingAtoms.filter((a) => {
+    const isPlainSkeletalCarbon =
+      a.element === 'C' && !a.superatom && a.charge === 0 && !a.showLabel;
+    if (isPlainSkeletalCarbon && previouslyBonded.has(a.id) && !stillBonded.has(a.id)) {
+      return false;
+    }
+    return true;
+  });
 
   return {
     ...graph,
     atoms: remainingAtoms,
     bonds: remainingBonds,
   };
+}
+
+/**
+ * Continuous eraser sweep along segment [segStart, segEnd].
+ * Uses exact capsule/segment hit tests so fast drags never skip over atoms or bonds,
+ * strips heteroatom/group labels before bond deletion (so sweeping across a terminal -OH/=O
+ * and its bond removes it cleanly with zero leftover CH₄), and releases strip protection
+ * once the pointer moves away or the atom becomes isolated.
+ */
+export function eraseAlongSegment(
+  graph: MoleculeGraph,
+  segStart: Point,
+  segEnd: Point,
+  strippedProtectedIds: Set<string>,
+  atomRadius = ATOM_HIT_RADIUS + 2,
+  bondRadius = BOND_HIT_DISTANCE + 2
+): { nextGraph: MoleculeGraph; didErase: boolean } {
+  const degMap = new Map<string, number>();
+  for (const b of graph.bonds) {
+    degMap.set(b.from, (degMap.get(b.from) ?? 0) + 1);
+    degMap.set(b.to, (degMap.get(b.to) ?? 0) + 1);
+  }
+
+  // Release protection for any previously stripped atom once cursor leaves its vicinity or degree hits 0
+  for (const id of [...strippedProtectedIds]) {
+    const atom = graph.atoms.find((a) => a.id === id);
+    if (!atom || (degMap.get(id) ?? 0) === 0 || dist(atom, segEnd) > atomRadius + 8) {
+      strippedProtectedIds.delete(id);
+    }
+  }
+
+  let working = graph;
+  let didErase = false;
+
+  const atomsToStrip = new Set<string>();
+  const atomsToDelete = new Set<string>();
+  const bondsToDelete = new Set<string>();
+
+  for (const a of working.atoms) {
+    if (strippedProtectedIds.has(a.id)) continue;
+    const hitR = a.superatom ? atomRadius + 4 : atomRadius;
+    if (distanceToSegment(a, segStart, segEnd) <= hitR) {
+      const deg = degMap.get(a.id) ?? 0;
+      const isLabeled =
+        Boolean(a.superatom) || a.element !== 'C' || a.charge !== 0 || Boolean(a.showLabel);
+      if (deg >= 1 && isLabeled) {
+        atomsToStrip.add(a.id);
+        strippedProtectedIds.add(a.id);
+      } else {
+        atomsToDelete.add(a.id);
+      }
+    }
+  }
+
+  const atomMap = new Map(working.atoms.map((a) => [a.id, a]));
+  for (const b of working.bonds) {
+    const a1 = atomMap.get(b.from);
+    const a2 = atomMap.get(b.to);
+    if (!a1 || !a2) continue;
+    if (segmentToSegmentDistance(segStart, segEnd, a1, a2) <= bondRadius) {
+      bondsToDelete.add(b.id);
+    }
+  }
+
+  if (atomsToStrip.size > 0) {
+    working = {
+      ...working,
+      atoms: working.atoms.map((a) =>
+        atomsToStrip.has(a.id)
+          ? { ...a, element: 'C', superatom: undefined, charge: 0, showLabel: false }
+          : a
+      ),
+    };
+    didErase = true;
+  }
+
+  if (atomsToDelete.size > 0 || bondsToDelete.size > 0) {
+    working = deleteAtomsAndBonds(working, atomsToDelete, bondsToDelete);
+    didErase = true;
+  }
+
+  if (working.annotations && working.annotations.length > 0) {
+    const annsToDelete = new Set<string>();
+    for (const ann of working.annotations) {
+      if (ann.type === 'plus') {
+        if (distanceToSegment({ x: ann.x, y: ann.y }, segStart, segEnd) <= 16) {
+          annsToDelete.add(ann.id);
+        }
+      } else if (ann.type === 'text') {
+        const estHalfW = Math.max(18, ann.text.length * 4.5 + 8);
+        if (distanceToSegment({ x: ann.x, y: ann.y }, segStart, segEnd) <= Math.min(36, estHalfW)) {
+          annsToDelete.add(ann.id);
+        }
+      } else if (ann.type === 'arrow') {
+        if (
+          segmentToSegmentDistance(
+            segStart,
+            segEnd,
+            { x: ann.x1, y: ann.y1 },
+            { x: ann.x2, y: ann.y2 }
+          ) <= 14
+        ) {
+          annsToDelete.add(ann.id);
+        }
+      }
+    }
+    if (annsToDelete.size > 0) {
+      working = {
+        ...working,
+        annotations: working.annotations.filter((n) => !annsToDelete.has(n.id)),
+      };
+      didErase = true;
+    }
+  }
+
+  return { nextGraph: working, didErase };
 }
 
 export function translateAtoms(
