@@ -1287,16 +1287,23 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
               {Object.entries(stereoLabels.atomStereo).map(([aid, tag]) => {
                 const a = atomMap.get(aid);
                 if (!a) return null;
+                const openAng = computeOptimalSproutAngle(aid, displayGraph);
+                const sx = a.x + Math.cos(openAng) * 16;
+                const sy = a.y + Math.sin(openAng) * 16 + 3.5;
                 return (
                   <text
                     key={`rs_${aid}`}
-                    x={a.x + 11}
-                    y={a.y - 8}
+                    x={sx}
+                    y={sy}
+                    textAnchor="middle"
                     fontFamily="Inter, system-ui, sans-serif"
                     fontSize="10.5"
                     fontStyle="italic"
                     fontWeight="700"
                     fill="#4f46e5"
+                    stroke="#ffffff"
+                    strokeWidth={3}
+                    paintOrder="stroke"
                   >
                     ({tag})
                   </text>
@@ -1319,6 +1326,9 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                     fontStyle="italic"
                     fontWeight="700"
                     fill="#0d9488"
+                    stroke="#ffffff"
+                    strokeWidth={3}
+                    paintOrder="stroke"
                   >
                     ({tag})
                   </text>

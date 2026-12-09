@@ -1,6 +1,6 @@
 import { computeImplicitHydrogens, formatCharge, getBondOrderSum, getElementInfo, toSubscript } from './elements';
 import { FUNCTIONAL_GROUPS, getDynamicSuperatomLabel } from './functionalGroups';
-import { findBondRingCentroids, shouldPutHydrogensOnLeft } from './geometry';
+import { computeOptimalSproutAngle, findBondRingCentroids, shouldPutHydrogensOnLeft } from './geometry';
 import { Atom, Bond, MoleculeGraph, StereoLabels } from './types';
 
 export interface RenderAtomLabel {
@@ -364,8 +364,11 @@ export function exportToSvgString(
     for (const [aid, tag] of Object.entries(stereoLabels.atomStereo)) {
       const a = atomMap.get(aid);
       if (!a) continue;
+      const openAng = computeOptimalSproutAngle(aid, graph);
+      const sx = a.x + Math.cos(openAng) * 16;
+      const sy = a.y + Math.sin(openAng) * 16 + 3.5;
       stereoParts.push(
-        `<text x="${(a.x + 11).toFixed(2)}" y="${(a.y - 8).toFixed(2)}" font-family="Inter, Arial, sans-serif" font-size="10" font-style="italic" font-weight="700" fill="#4f46e5">(${tag})</text>`
+        `<text x="${sx.toFixed(2)}" y="${sy.toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="10.5" font-style="italic" font-weight="700" fill="#4f46e5" stroke="#ffffff" stroke-width="3" paint-order="stroke">(${tag})</text>`
       );
     }
     for (const [bid, tag] of Object.entries(stereoLabels.bondStereo)) {
