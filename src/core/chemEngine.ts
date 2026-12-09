@@ -537,6 +537,67 @@ export function computeStereoLabels(graph: MoleculeGraph, prebuiltOclMol?: OCL.M
   return { atomStereo, bondStereo };
 }
 
+export interface LipinskiRuleItem {
+  key: 'mw' | 'clogp' | 'hbd' | 'hba';
+  label: string;
+  shortLabel: string;
+  valueText: string;
+  limitText: string;
+  passed: boolean;
+}
+
+/**
+ * Evaluate the 4 Lipinski Rule of 5 criteria individually (MW ≤ 500, cLogP ≤ 5, HBD ≤ 5, HBA ≤ 10).
+ */
+export function evaluateLipinskiRules(props: {
+  molecularWeight: number;
+  cLogP?: number;
+  hbd?: number;
+  hba?: number;
+}): LipinskiRuleItem[] {
+  const items: LipinskiRuleItem[] = [
+    {
+      key: 'mw',
+      label: '분자량 (MW)',
+      shortLabel: 'MW',
+      valueText: `${props.molecularWeight.toFixed(2)}`,
+      limitText: '≤ 500',
+      passed: props.molecularWeight <= 500,
+    },
+  ];
+  if (props.cLogP !== undefined) {
+    items.push({
+      key: 'clogp',
+      label: '지용성 (cLogP)',
+      shortLabel: 'cLogP',
+      valueText: props.cLogP.toFixed(2),
+      limitText: '≤ 5.0',
+      passed: props.cLogP <= 5,
+    });
+  }
+  if (props.hbd !== undefined) {
+    items.push({
+      key: 'hbd',
+      label: '수소결합 주개 (HBD)',
+      shortLabel: 'HBD',
+      valueText: `${props.hbd}`,
+      limitText: '≤ 5',
+      passed: props.hbd <= 5,
+    });
+  }
+  if (props.hba !== undefined) {
+    items.push({
+      key: 'hba',
+      label: '수소결합 받개 (HBA)',
+      shortLabel: 'HBA',
+      valueText: `${props.hba}`,
+      limitText: '≤ 10',
+      passed: props.hba <= 10,
+    });
+  }
+  return items;
+}
+
 /**
  * Compute full real-time properties: stoichiometry + canonical SMILES + MedChem descriptors + CIP stereo.
  */
@@ -570,12 +631,13 @@ export function computeFullProperties(graph: MoleculeGraph): MoleculeProperties 
     hba = props.acceptorCount;
     rotatableBonds = props.rotatableBondCount;
 
-    let violations = 0;
-    if (basic.molecularWeight > 500) violations++;
-    if (cLogP > 5) violations++;
-    if (hbd > 5) violations++;
-    if (hba > 10) violations++;
-    lipinskiViolations = violations;
+    const rules = evaluateLipinskiRules({
+      molecularWeight: basic.molecularWeight,
+      cLogP,
+      hbd,
+      hba,
+    });
+    lipinskiViolations = rules.filter((r) => !r.passed).length;
 
     stereo = computeStereoLabels(graph, oclMol);
   } catch {

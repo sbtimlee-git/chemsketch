@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Copy, ExternalLink, Loader2, Search } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, ExternalLink, Loader2, Search } from 'lucide-react';
 import {
   CasLookupResult,
+  evaluateLipinskiRules,
   fetchCasByIupacName,
   fetchIupacNameForSmiles,
   IupacLookupResult,
@@ -48,6 +49,9 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
   const [copiedIupac, setCopiedIupac] = useState(false);
   const [copiedCas, setCopiedCas] = useState<string | null>(null);
 
+  const [ro5Expanded, setRo5Expanded] = useState(false);
+  const [ro5HoverPos, setRo5HoverPos] = useState<{ x: number; y: number } | null>(null);
+
   const [iupacResult, setIupacResult] = useState<IupacLookupResult | null>(null);
   const [iupacLoading, setIupacLoading] = useState(false);
   const [iupacError, setIupacError] = useState<string | null>(null);
@@ -58,6 +62,15 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
   const [casError, setCasError] = useState<string | null>(null);
 
   const activeSmilesRef = useRef<string>('');
+
+  const ro5Rules = useMemo(
+    () =>
+      properties.lipinskiViolations !== undefined && properties.heavyAtomCount > 0
+        ? evaluateLipinskiRules(properties)
+        : [],
+    [properties]
+  );
+  const violatedRules = useMemo(() => ro5Rules.filter((r) => !r.passed), [ro5Rules]);
 
   useEffect(() => {
     const smi = properties.smiles.trim();
@@ -170,6 +183,14 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
   const chiralCount = Object.keys(properties.stereo.atomStereo).length;
   const ezCount = Object.keys(properties.stereo.bondStereo).length;
 
+  const updateRo5CursorPos = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const tipWidth = 236;
+    const tipHeight = violatedRules.length > 0 ? 74 + violatedRules.length * 22 : 78;
+    const left = Math.max(12, Math.min(window.innerWidth - tipWidth - 12, e.clientX - tipWidth - 10));
+    const top = Math.max(12, Math.min(window.innerHeight - tipHeight - 12, e.clientY + 14));
+    setRo5HoverPos({ x: left, y: top });
+  };
+
   return (
     <section className="panel-card">
       <div className="panel-card-header">
@@ -186,14 +207,80 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
           <span>{title}</span>
         )}
         {properties.lipinskiViolations !== undefined && properties.heavyAtomCount > 0 && (
-          <span
-            className={`badge ${properties.lipinskiViolations === 0 ? 'badge-ok' : 'badge-warn'}`}
-            title="Lipinski Rule of 5 (MW ≤ 500, cLogP ≤ 5, HBD ≤ 5, HBA ≤ 10)"
+          <button
+            type="button"
+            className={`badge badge-btn ${properties.lipinskiViolations === 0 ? 'badge-ok' : 'badge-warn'} ${ro5Expanded ? 'is-expanded' : ''}`}
+            onMouseEnter={updateRo5CursorPos}
+            onMouseMove={updateRo5CursorPos}
+            onMouseLeave={() => setRo5HoverPos(null)}
+            onClick={() => {
+              setRo5Expanded((v) => !v);
+              setRo5HoverPos(null);
+            }}
+            aria-expanded={ro5Expanded}
           >
-            Ro5: {properties.lipinskiViolations === 0 ? 'Pass' : `${properties.lipinskiViolations} 위반`}
-          </span>
+            <span>
+              Ro5: {properties.lipinskiViolations === 0 ? 'Pass' : `${properties.lipinskiViolations} 위반`}
+            </span>
+            {ro5Expanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+          </button>
         )}
       </div>
+
+      {/* Cursor-anchored Hover Popup explaining violated Ro5 items */}
+      {ro5HoverPos && !ro5Expanded && ro5Rules.length > 0 && (
+        <div
+          className="ro5-hover-tooltip"
+          style={{ left: `${ro5HoverPos.x}px`, top: `${ro5HoverPos.y}px` }}
+          role="tooltip"
+        >
+          <div className="ro5-tooltip-title">
+            {violatedRules.length > 0
+              ? `Lipinski Ro5 위반 항목 (${violatedRules.length}개)`
+              : 'Lipinski Rule of 5 모두 통과'}
+          </div>
+          {violatedRules.length > 0 ? (
+            <ul className="ro5-tooltip-list">
+              {violatedRules.map((r) => (
+                <li key={r.key}>
+                  <strong>{r.label}</strong>: {r.valueText}{' '}
+                  <span className="ro5-limit">(기준 {r.limitText} 초과)</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="ro5-tooltip-ok">
+              MW ≤ 500 · cLogP ≤ 5.0 · HBD ≤ 5 · HBA ≤ 10
+            </div>
+          )}
+          <div className="ro5-tooltip-hint">클릭하면 항목별 Pass / Fail 상세 보기</div>
+        </div>
+      )}
+
+      {/* Click-expanded per-item Ro5 Pass/Fail checklist */}
+      {ro5Expanded && ro5Rules.length > 0 && (
+        <div className="ro5-breakdown">
+          <div className="ro5-breakdown-header">
+            <span>Lipinski Rule of 5 항목별 평가</span>
+            <span className="ro5-summary">
+              {ro5Rules.filter((r) => r.passed).length}/{ro5Rules.length} Pass
+            </span>
+          </div>
+          <div className="ro5-rows">
+            {ro5Rules.map((rule) => (
+              <div key={rule.key} className={`ro5-row ${rule.passed ? 'is-pass' : 'is-fail'}`}>
+                <span className="ro5-row-label">{rule.label}</span>
+                <span className="ro5-row-val mono">
+                  {rule.valueText} <span className="ro5-row-limit">({rule.limitText})</span>
+                </span>
+                <span className={`ro5-pill ${rule.passed ? 'ro5-pill-pass' : 'ro5-pill-fail'}`}>
+                  {rule.passed ? 'Pass' : 'Fail'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="formula-hero">
         <div className="formula-top">

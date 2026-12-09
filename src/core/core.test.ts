@@ -4,6 +4,7 @@ import {
   cleanSelected2DLayout,
   computeFullProperties,
   computeMultiMoleculeProperties,
+  evaluateLipinskiRules,
   graphToSmiles,
   isValidCasNumber,
   smilesToGraph,
@@ -774,5 +775,25 @@ describe('ChemSketch Core Chemistry Engine', () => {
     const props = computeBasicChemistry(anisole);
     expect(props.formula).toBe('C₇H₈O');
     expect(props.molecularWeight).toBeCloseTo(108.14, 1);
+  });
+
+  it('evaluates each Lipinski Rule of 5 criterion individually as Pass or Fail', () => {
+    // Octadecane (C18H38): MW=254.49 (Pass), cLogP>5 (Fail), HBD=0 (Pass), HBA=0 (Pass) -> 1 violation
+    const octadecane = smilesToGraph('CCCCCCCCCCCCCCCCCC', 'Octadecane');
+    const octProps = computeFullProperties(octadecane);
+    const octRules = evaluateLipinskiRules(octProps);
+    expect(octRules).toHaveLength(4);
+    expect(octProps.lipinskiViolations).toBe(1);
+    expect(octRules.find((r) => r.key === 'mw')?.passed).toBe(true);
+    expect(octRules.find((r) => r.key === 'clogp')?.passed).toBe(false);
+    expect(octRules.find((r) => r.key === 'hbd')?.passed).toBe(true);
+    expect(octRules.find((r) => r.key === 'hba')?.passed).toBe(true);
+
+    // Aspirin: all 4 rules Pass -> 0 violations
+    const aspirin = smilesToGraph('CC(=O)Oc1ccccc1C(=O)O', 'Aspirin');
+    const aspProps = computeFullProperties(aspirin);
+    const aspRules = evaluateLipinskiRules(aspProps);
+    expect(aspProps.lipinskiViolations).toBe(0);
+    expect(aspRules.every((r) => r.passed)).toBe(true);
   });
 });

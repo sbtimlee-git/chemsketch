@@ -617,6 +617,8 @@ body,
   align-items: center;
   gap: 4px;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .mini-btn:hover:not(:disabled) {
@@ -1083,6 +1085,11 @@ body,
   gap: 5px;
 }
 
+.iupac-box .smiles-header {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .iupac-actions {
   display: inline-flex;
   align-items: center;
@@ -1362,4 +1369,166 @@ body,
 .mol-card-title-btn:hover {
   background: var(--accent-soft);
 }
+
+/* Interactive Lipinski Ro5 Badge, Cursor Tooltip & Pass/Fail Breakdown */
+.badge-btn {
+  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: filter 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
+}
+
+.badge-btn:hover {
+  filter: brightness(0.95);
+}
+
+.badge-btn.badge-ok.is-expanded {
+  border-color: #6ee7b7;
+}
+
+.badge-btn.badge-warn.is-expanded {
+  border-color: #fcd34d;
+}
+
+.ro5-hover-tooltip {
+  position: fixed;
+  width: 236px;
+  z-index: 90;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-radius: 9px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.34);
+  padding: 8px 10px;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.ro5-tooltip-title {
+  font-weight: 700;
+  font-size: 11px;
+  color: #ffffff;
+}
+
+.ro5-tooltip-list {
+  margin: 0;
+  padding-left: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #fde68a;
+}
+
+.ro5-tooltip-list strong {
+  color: #ffffff;
+}
+
+.ro5-limit {
+  color: #cbd5e1;
+  font-size: 10px;
+}
+
+.ro5-tooltip-ok {
+  color: #6ee7b7;
+  font-size: 10.5px;
+}
+
+.ro5-tooltip-hint {
+  border-top: 1px solid rgba(148, 163, 184, 0.25);
+  padding-top: 4px;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.ro5-breakdown {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ro5-breakdown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.ro5-summary {
+  color: var(--text-main);
+}
+
+.ro5-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ro5-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  font-size: 10.5px;
+}
+
+.ro5-row.is-fail {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.ro5-row-label {
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ro5-row-val {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.ro5-row-limit {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.ro5-pill {
+  font-size: 9.5px;
+  font-weight: 750;
+  padding: 1px 6px;
+  border-radius: 999px;
+  min-width: 36px;
+  text-align: center;
+}
+
+.ro5-pill-pass {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.ro5-pill-fail {
+  background: #fee2e2;
+  color: var(--danger);
+}
+
 
