@@ -9,6 +9,8 @@ import {
   Palette,
   Plus,
   Redo2,
+  RotateCcw,
+  RotateCw,
   Send,
   Sparkles,
   Trash2,
@@ -27,6 +29,7 @@ import {
 } from '../core/chemEngine';
 import { expandSuperatoms } from '../core/chemistry';
 import { RING_TEMPLATES } from '../core/geometry';
+import { rotateAtoms } from '../core/graphOps';
 import { toMolfile, toSdf } from '../core/molfile';
 import { ExportPayload, MoleculeGraph, RingTemplateId, ToolType } from '../core/types';
 import { ExportModal, ImportModal } from './ImportExportModals';
@@ -66,19 +69,19 @@ const RING_LIST: RingTemplateId[] = [
 ];
 
 const TOOL_HINTS: Record<ToolType, string> = {
-  select: '선택/이동: 클릭·드래그로 원자 이동, 빈 공간 드래그로 범위 선택, 작용기 더블클릭 시 펼침',
-  erase: '지우개: 원자나 결합선을 클릭해 삭제 (원자/결합 호버 후 Delete 키도 가능)',
-  'bond-single': '단일 결합: 클릭 시 120° 자동 연장, 드래그로 각도 스냅(Shift: 자유각), 기존 결합 클릭 시 차수 순환',
+  select: '선택/이동/회전: 드래그로 선택·이동, 상단 파란 핸들 드래그로 회전(Shift: 15° 스냅), Ctrl+A 전체 선택',
+  erase: '지우개: 원자나 결합선 클릭 삭제 (우클릭 시 기본 단일결합 도구로 복귀)',
+  'bond-single': '단일 결합: 클릭 시 120° 자동 연장, 드래그로 각도 스냅, 우클릭 시 지우개 전환',
   'bond-double': '이중 결합: 빈 공간/원자에서 이중 결합 생성, 기존 결합 클릭 시 이중 결합 토글',
   'bond-triple': '삼중 결합: 삼중 결합 생성 또는 기존 결합을 삼중 결합으로 변경',
   'bond-wedge': '쐐기(Wedge) 입체 결합: 앞쪽 입체 결합 지정 (재클릭 시 방향 반전)',
   'bond-dash': '점선(Dash) 입체 결합: 뒤쪽 입체 결합 지정 (재클릭 시 방향 반전)',
   chain: '탄소 사슬 도구: 드래그하여 원하는 길이의 지그재그 알킬 사슬을 한 번에 그립니다',
-  atom: '원자 배치: 원자를 클릭해 원소 치환 (어떤 도구에서든 원자 호버 + O/N/S/F/L/R 키로 즉시 치환 가능)',
-  group: '작용기 배치: 원자를 클릭해 작용기(Superatom) 치환 — 분자량·SMILES 계산 시 자동 확장',
+  atom: '원자 배치: 원자를 클릭해 원소 치환 (원자가에 맞춰 수소 H 자동 계산)',
+  group: '작용기 배치: 원자를 클릭해 작용기 치환 (결합수에 따라 NH₂→NH, OH→O 등 자동 조정)',
   ring: '고리 템플릿: 빈 공간 클릭(배치), 기존 결합 위 클릭(축합 고리), 기존 원자 위 클릭(꼭짓점 결합)',
-  'charge-plus': '양전하(+): 원자를 클릭해 형식 전하 +1 증가',
-  'charge-minus': '음전하(−): 원자를 클릭해 형식 전하 −1 감소',
+  'charge-plus': '양전하(+): 원자를 클릭해 형식 전하 +1 증가 (암묵적 수소 자동 재계산)',
+  'charge-minus': '음전하(−): 원자를 클릭해 형식 전하 −1 감소 (암묵적 수소 자동 재계산)',
 };
 
 export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
@@ -101,6 +104,8 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   const [selectedRing, setSelectedRing] = useState<RingTemplateId>('benzene');
   const [useCpkColors, setUseCpkColors] = useState(true);
   const [viewport, setViewport] = useState<ViewportState>({ panX: 0, panY: 0, zoom: 1 });
+  const [selectedAtomIds, setSelectedAtomIds] = useState<Set<string>>(new Set());
+  const [selectedBondIds, setSelectedBondIds] = useState<Set<string>>(new Set());
 
   const [showImport, setShowImport] = useState(false);
   const [showExport, setShowExport] = useState(false);
@@ -332,6 +337,37 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [undo, redo]);
 
+  // Prune selection whenever graph changes (e.g. Undo/Clear/Delete)
+  useEffect(() => {
+    const validAtoms = new Set(graph.atoms.map((a) => a.id));
+    const validBonds = new Set(graph.bonds.map((b) => b.id));
+    setSelectedAtomIds((prev) => {
+      if (prev.size === 0) return prev;
+      const filtered = new Set([...prev].filter((id) => validAtoms.has(id)));
+      return filtered.size === prev.size ? prev : filtered;
+    });
+    setSelectedBondIds((prev) => {
+      if (prev.size === 0) return prev;
+      const filtered = new Set([...prev].filter((id) => validBonds.has(id)));
+      return filtered.size === prev.size ? prev : filtered;
+    });
+  }, [graph]);
+
+  const handleSelectionChange = useCallback((atoms: Set<string>, bonds: Set<string>) => {
+    setSelectedAtomIds(atoms);
+    setSelectedBondIds(bonds);
+  }, []);
+
+  const handleRotateDegrees = (deg: number) => {
+    if (graph.atoms.length < 2) return;
+    const targetIds =
+      selectedAtomIds.size >= 2
+        ? selectedAtomIds
+        : new Set(graph.atoms.map((a) => a.id));
+    const rad = (deg * Math.PI) / 180;
+    commitGraph(rotateAtoms(graph, targetIds, rad));
+  };
+
   const handleClean2D = () => {
     if (graph.atoms.length === 0) return;
     try {
@@ -353,10 +389,13 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   const handleClear = () => {
     if (graph.atoms.length === 0) return;
     commitGraph({ atoms: [], bonds: [], name: 'Untitled' });
+    setSelectedAtomIds(new Set());
+    setSelectedBondIds(new Set());
     setViewport({ panX: 0, panY: 0, zoom: 1 });
   };
 
   const hasSuperatoms = useMemo(() => graph.atoms.some((a) => Boolean(a.superatom)), [graph.atoms]);
+  const hasRotatableSelection = selectedAtomIds.size >= 2;
 
   return (
     <div className={`chemsketch-root ${isEmbedded ? 'is-embedded' : ''}`}>
@@ -390,6 +429,29 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             </button>
             <button type="button" className="tool-chip" onClick={redo} disabled={!canRedo} title="다시 실행 (Ctrl+Y)">
               <Redo2 size={15} />
+            </button>
+          </div>
+
+          <div className="btn-group" title={hasRotatableSelection ? '선택 영역 회전' : '전체 구조 회전'}>
+            <button
+              type="button"
+              className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
+              onClick={() => handleRotateDegrees(-30)}
+              disabled={graph.atoms.length < 2}
+              title={hasRotatableSelection ? '선택 영역 반시계 30° 회전' : '전체 구조 반시계 30° 회전'}
+            >
+              <RotateCcw size={14} />
+              <span>30°</span>
+            </button>
+            <button
+              type="button"
+              className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
+              onClick={() => handleRotateDegrees(30)}
+              disabled={graph.atoms.length < 2}
+              title={hasRotatableSelection ? '선택 영역 시계 30° 회전' : '전체 구조 시계 30° 회전'}
+            >
+              <RotateCw size={14} />
+              <span>30°</span>
             </button>
           </div>
 
@@ -647,12 +709,16 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             useCpkColors={useCpkColors}
             valenceWarnings={properties.valenceWarnings}
             viewport={viewport}
+            selectedAtomIds={selectedAtomIds}
+            selectedBondIds={selectedBondIds}
+            onSelectionChange={handleSelectionChange}
             onViewportChange={setViewport}
+            onToolChange={setActiveTool}
             onCommitGraph={commitGraph}
           />
           <div className="status-bar">
             <span>{TOOL_HINTS[activeTool]}</span>
-            <span className="status-right">Space+드래그: 이동 · 휠: 확대/축소 · 원소 호버+키보드: 즉시 치환</span>
+            <span className="status-right">우클릭: 지우개↔단일결합 · Space+드래그: 이동 · 휠: 확대/축소</span>
           </div>
           {toast && <div className="toast-pill">{toast}</div>}
         </main>

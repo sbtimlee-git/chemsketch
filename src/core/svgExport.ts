@@ -1,5 +1,5 @@
-import { computeImplicitHydrogens, formatCharge, getElementInfo, toSubscript } from './elements';
-import { FUNCTIONAL_GROUPS } from './functionalGroups';
+import { computeImplicitHydrogens, formatCharge, getBondOrderSum, getElementInfo, toSubscript } from './elements';
+import { FUNCTIONAL_GROUPS, getDynamicSuperatomLabel } from './functionalGroups';
 import { findBondRingCentroids, shouldPutHydrogensOnLeft } from './geometry';
 import { Atom, Bond, MoleculeGraph } from './types';
 
@@ -10,6 +10,8 @@ export interface RenderAtomLabel {
   visible: boolean;
 }
 
+const ISOLATED_H_FIRST_ELEMENTS = new Set(['O', 'S', 'Se', 'F', 'Cl', 'Br', 'I']);
+
 export function getAtomRenderLabel(
   atom: Atom,
   graph: MoleculeGraph,
@@ -18,12 +20,14 @@ export function getAtomRenderLabel(
   if (atom.superatom && FUNCTIONAL_GROUPS[atom.superatom]) {
     const def = FUNCTIONAL_GROUPS[atom.superatom];
     const left = shouldPutHydrogensOnLeft(atom, graph);
+    const extBondOrder = getBondOrderSum(atom.id, graph.bonds);
+    const dyn = getDynamicSuperatomLabel(atom.superatom, extBondOrder, left);
     const color = useCpkColors ? getElementInfo(def.colorElement).cpkColor : '#0f172a';
     return {
-      text: left ? def.leftLabel : def.label,
+      text: dyn.text,
       chargeText: formatCharge(atom.charge),
       color,
-      visible: true,
+      visible: dyn.visible,
     };
   }
 
@@ -39,7 +43,10 @@ export function getAtomRenderLabel(
   const info = getElementInfo(atom.element);
   const color = useCpkColors ? info.cpkColor : '#0f172a';
   const hPart = impH > 0 ? `H${impH > 1 ? toSubscript(impH) : ''}` : '';
-  const left = shouldPutHydrogensOnLeft(atom, graph);
+  const left =
+    degree === 0
+      ? ISOLATED_H_FIRST_ELEMENTS.has(atom.element)
+      : shouldPutHydrogensOnLeft(atom, graph);
   const text = hPart && left ? `${hPart}${atom.element}` : `${atom.element}${hPart}`;
 
   return {

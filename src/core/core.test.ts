@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { clean2DLayout, computeFullProperties, graphToSmiles, smilesToGraph } from './chemEngine';
 import { computeBasicChemistry, expandSuperatoms } from './chemistry';
 import { computeRingPlacement } from './geometry';
-import { addOrUpdateBond, applyRingPreview, setAtomSuperatom } from './graphOps';
+import { addOrUpdateBond, applyRingPreview, rotateAtoms, setAtomSuperatom } from './graphOps';
 import { fromMolfile, toMolfile, toSdf } from './molfile';
+import { getAtomRenderLabel } from './svgExport';
 import { MoleculeGraph } from './types';
 
 describe('ChemSketch Core Chemistry Engine', () => {
@@ -106,5 +107,79 @@ describe('ChemSketch Core Chemistry Engine', () => {
     const res = computeBasicChemistry(graph);
     expect(res.valenceWarnings).toHaveLength(1);
     expect(res.valenceWarnings[0].atomId).toBe('c0');
+  });
+
+  it('automatically adjusts H counts when NH2/OH/CHO/NHAc are placed in the middle of a carbon chain or extended', () => {
+    // 3-carbon chain: c0 - c1 - c2
+    let chain: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 0, y: 0, charge: 0 },
+        { id: 'c1', element: 'C', x: 46, y: 0, charge: 0 },
+        { id: 'c2', element: 'C', x: 92, y: 0, charge: 0 },
+      ],
+      bonds: [
+        { id: 'b1', from: 'c0', to: 'c1', order: 1, stereo: 'none' },
+        { id: 'b2', from: 'c1', to: 'c2', order: 1, stereo: 'none' },
+      ],
+    };
+
+    // Place NH2 on middle carbon c1 -> dimethylamine (CH3-NH-CH3)
+    const withNh = setAtomSuperatom(chain, 'c1', 'NH2');
+    const nhAtom = withNh.atoms.find((a) => a.id === 'c1')!;
+    expect(getAtomRenderLabel(nhAtom, withNh, true).text).toBe('NH');
+    const nhProps = computeBasicChemistry(withNh);
+    expect(nhProps.formula).toBe('C₂H₇N');
+    expect(nhProps.valenceWarnings).toHaveLength(0);
+
+    // Add a 3rd bond to c1 -> trimethylamine (N with 0 H)
+    const withN = addOrUpdateBond(
+      withNh,
+      { atomId: 'c1', point: { x: 46, y: 0 } },
+      { point: { x: 46, y: 46 } },
+      1
+    );
+    expect(getAtomRenderLabel(withN.atoms.find((a) => a.id === 'c1')!, withN, true).text).toBe('N');
+    expect(computeBasicChemistry(withN).formula).toBe('C₃H₉N');
+
+    // Place OH on middle carbon c1 -> dimethyl ether (CH3-O-CH3)
+    const withO = setAtomSuperatom(chain, 'c1', 'OH');
+    expect(getAtomRenderLabel(withO.atoms.find((a) => a.id === 'c1')!, withO, true).text).toBe('O');
+    expect(computeBasicChemistry(withO).formula).toBe('C₂H₆O');
+    expect(computeBasicChemistry(withO).valenceWarnings).toHaveLength(0);
+
+    // Place CHO on middle carbon c1 -> acetone carbonyl (CO) with 0 valence warnings
+    const withCo = setAtomSuperatom(chain, 'c1', 'CHO');
+    expect(getAtomRenderLabel(withCo.atoms.find((a) => a.id === 'c1')!, withCo, true).text).toBe('CO');
+    expect(computeBasicChemistry(withCo).formula).toBe('C₃H₆O');
+    expect(computeBasicChemistry(withCo).valenceWarnings).toHaveLength(0);
+
+    // Place NHAc on middle carbon c1 -> NAc with 0 valence warnings
+    const withNAc = setAtomSuperatom(chain, 'c1', 'NHAc');
+    expect(getAtomRenderLabel(withNAc.atoms.find((a) => a.id === 'c1')!, withNAc, true).text).toBe('NAc');
+    expect(computeBasicChemistry(withNAc).valenceWarnings).toHaveLength(0);
+  });
+
+  it('rotates only the selected atoms accurately around their centroid', () => {
+    const graph: MoleculeGraph = {
+      atoms: [
+        { id: 'a1', element: 'C', x: 0, y: 0, charge: 0 },
+        { id: 'a2', element: 'C', x: 100, y: 0, charge: 0 },
+        { id: 'a3', element: 'O', x: 200, y: 50, charge: 0 },
+      ],
+      bonds: [{ id: 'b1', from: 'a1', to: 'a2', order: 1, stereo: 'none' }],
+    };
+
+    // Rotate a1 and a2 by +90° around their centroid (50, 0); a3 stays fixed
+    const rotated = rotateAtoms(graph, new Set(['a1', 'a2']), Math.PI / 2);
+    const r1 = rotated.atoms.find((a) => a.id === 'a1')!;
+    const r2 = rotated.atoms.find((a) => a.id === 'a2')!;
+    const r3 = rotated.atoms.find((a) => a.id === 'a3')!;
+
+    expect(r1.x).toBeCloseTo(50, 5);
+    expect(r1.y).toBeCloseTo(-50, 5);
+    expect(r2.x).toBeCloseTo(50, 5);
+    expect(r2.y).toBeCloseTo(50, 5);
+    expect(r3.x).toBe(200);
+    expect(r3.y).toBe(50);
   });
 });

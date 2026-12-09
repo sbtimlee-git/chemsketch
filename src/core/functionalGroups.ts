@@ -315,3 +315,75 @@ export const FUNCTIONAL_GROUPS: Record<string, FunctionalGroupDef> = {
 };
 
 export const FUNCTIONAL_GROUP_LIST = Object.values(FUNCTIONAL_GROUPS);
+
+/**
+ * Single-heavy-atom functional groups that map directly to a native element
+ * so implicit hydrogens adjust automatically on every bond/ring/charge edit
+ * (e.g., OH -> H2O / OH / O, NH2 -> NH3 / NH2 / NH / N).
+ */
+export const NATIVE_ELEMENT_GROUPS: Record<string, string> = {
+  OH: 'O',
+  NH2: 'N',
+};
+
+/**
+ * Compute internal bond-order sum on the attachment atom (index 0) inside a functional group.
+ */
+export function getGroupInternalBondOrder(groupId: string): number {
+  const def = FUNCTIONAL_GROUPS[groupId];
+  if (!def) return 0;
+  let sum = 0;
+  for (const b of def.bonds) {
+    if (b.from === 0 || b.to === 0) {
+      sum += b.order;
+    }
+  }
+  return sum;
+}
+
+/**
+ * Compute dynamic display label for a superatom based on its external bond-order sum
+ * so hydrogens automatically update when placed in the middle of a chain or branched.
+ */
+export function getDynamicSuperatomLabel(
+  groupId: string,
+  externalBondOrderSum: number,
+  left: boolean
+): { text: string; visible: boolean } {
+  const def = FUNCTIONAL_GROUPS[groupId];
+  if (!def) return { text: groupId, visible: true };
+
+  if (groupId === 'OH') {
+    if (externalBondOrderSum <= 0) return { text: 'H₂O', visible: true };
+    if (externalBondOrderSum === 1) return { text: left ? 'HO' : 'OH', visible: true };
+    return { text: 'O', visible: true };
+  }
+
+  if (groupId === 'NH2') {
+    if (externalBondOrderSum <= 0) return { text: 'NH₃', visible: true };
+    if (externalBondOrderSum === 1) return { text: left ? 'H₂N' : 'NH₂', visible: true };
+    if (externalBondOrderSum === 2) return { text: left ? 'HN' : 'NH', visible: true };
+    return { text: 'N', visible: true };
+  }
+
+  if (groupId === 'CHO') {
+    if (externalBondOrderSum <= 0) return { text: 'HCHO', visible: true };
+    if (externalBondOrderSum === 1) return { text: left ? 'OHC' : 'CHO', visible: true };
+    return { text: 'CO', visible: true };
+  }
+
+  if (groupId === 'NHAc') {
+    if (externalBondOrderSum <= 0) return { text: 'H₂NAc', visible: true };
+    if (externalBondOrderSum === 1) return { text: left ? 'AcHN' : 'NHAc', visible: true };
+    return { text: left ? 'AcN' : 'NAc', visible: true };
+  }
+
+  if (groupId === 'Me') {
+    if (externalBondOrderSum <= 0) return { text: 'CH₄', visible: true };
+    if (externalBondOrderSum === 1) return { text: 'Me', visible: true };
+    return { text: '', visible: false };
+  }
+
+  return { text: left ? def.leftLabel : def.label, visible: true };
+}
+

@@ -23,6 +23,8 @@ import {
   cycleOrSetBond,
   deleteAtomsAndBonds,
   expandSingleSuperatom,
+  getSelectionCentroid,
+  rotateAtoms,
   setAtomElement,
   setAtomSuperatom,
   translateAtoms,
@@ -53,9 +55,12 @@ interface SketchCanvasProps {
   useCpkColors: boolean;
   valenceWarnings: ValenceWarning[];
   viewport: ViewportState;
+  selectedAtomIds: Set<string>;
+  selectedBondIds: Set<string>;
+  onSelectionChange: (atoms: Set<string>, bonds: Set<string>) => void;
   onViewportChange: (vp: ViewportState) => void;
+  onToolChange: (tool: ToolType) => void;
   onCommitGraph: (next: MoleculeGraph) => void;
-  onPreviewGraph?: (next: MoleculeGraph) => void;
 }
 
 interface BondDragState {
@@ -77,6 +82,15 @@ interface MoveDragState {
   startWorld: Point;
   baseGraph: MoleculeGraph;
   movingAtomIds: Set<string>;
+  moved: boolean;
+}
+
+interface RotateDragState {
+  baseGraph: MoleculeGraph;
+  rotatingAtomIds: Set<string>;
+  pivot: Point;
+  startPointerAngle: number;
+  currentDeltaRad: number;
   moved: boolean;
 }
 
@@ -105,6 +119,8 @@ const KEY_TO_ELEMENT: Record<string, string> = {
   l: 'Cl',
   r: 'Br',
 };
+
+const SOFT_SNAP_DEGREES = [0, 30, 45, 60, 90, 120, 135, 150, 180, -30, -45, -60, -90, -120, -135, -150, -180];
 
 function isBondTool(tool: ToolType): boolean {
   return (
@@ -140,20 +156,23 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   useCpkColors,
   valenceWarnings,
   viewport,
+  selectedAtomIds,
+  selectedBondIds,
+  onSelectionChange,
   onViewportChange,
+  onToolChange,
   onCommitGraph,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
   const [hoveredAtomId, setHoveredAtomId] = useState<string | null>(null);
   const [hoveredBondId, setHoveredBondId] = useState<string | null>(null);
-  const [selectedAtomIds, setSelectedAtomIds] = useState<Set<string>>(new Set());
-  const [selectedBondIds, setSelectedBondIds] = useState<Set<string>>(new Set());
   const [spacePressed, setSpacePressed] = useState(false);
 
   const [bondDrag, setBondDrag] = useState<BondDragState | null>(null);
   const [chainDrag, setChainDrag] = useState<ChainDragState | null>(null);
   const [moveDrag, setMoveDrag] = useState<MoveDragState | null>(null);
+  const [rotateDrag, setRotateDrag] = useState<RotateDragState | null>(null);
   const [liveGraphOverride, setLiveGraphOverride] = useState<MoleculeGraph | null>(null);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [panDrag, setPanDrag] = useState<PanDragState | null>(null);
@@ -180,6 +199,33 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
   const ringCentroids = useMemo(() => findBondRingCentroids(displayGraph), [displayGraph]);
 
+  // Bounding box and rotate handle position when >= 2 atoms are selected
+  const selectionBox = useMemo(() => {
+    if (selectedAtomIds.size < 2) return null;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let count = 0;
+    for (const a of displayGraph.atoms) {
+      if (!selectedAtomIds.has(a.id)) continue;
+      minX = Math.min(minX, a.x);
+      maxX = Math.max(maxX, a.x);
+      minY = Math.min(minY, a.y);
+      maxY = Math.max(maxY, a.y);
+      count++;
+    }
+    if (count < 2) return null;
+    const pad = 18;
+    const x = minX - pad;
+    const y = minY - pad;
+    const width = maxX - minX + pad * 2;
+    const height = maxY - minY + pad * 2;
+    const handleX = x + width / 2;
+    const handleY = y - 24;
+    return { x, y, width, height, handleX, handleY };
+  }, [displayGraph.atoms, selectedAtomIds]);
+
   // Live ghost preview for Ring tool
   const ringPreview: RingPreview | null = useMemo(() => {
     if (activeTool !== 'ring' || !cursorWorld || panDrag) return null;
@@ -195,23 +241,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     };
   };
 
-  // Clear selection if atoms no longer exist (e.g. after undo/clear)
-  useEffect(() => {
-    const validAtoms = new Set(graph.atoms.map((a) => a.id));
-    const validBonds = new Set(graph.bonds.map((b) => b.id));
-    setSelectedAtomIds((prev) => {
-      if (prev.size === 0) return prev;
-      const filtered = new Set([...prev].filter((id) => validAtoms.has(id)));
-      return filtered.size === prev.size ? prev : filtered;
-    });
-    setSelectedBondIds((prev) => {
-      if (prev.size === 0) return prev;
-      const filtered = new Set([...prev].filter((id) => validBonds.has(id)));
-      return filtered.size === prev.size ? prev : filtered;
-    });
-  }, [graph]);
-
-  // Keyboard shortcuts for hovering atom substitution, Delete/Backspace, and Space panning
+  // Keyboard shortcuts for hovering atom substitution, Delete/Backspace, Ctrl+A, and Space panning
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -225,12 +255,23 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        if (graph.atoms.length > 0) {
+          e.preventDefault();
+          onSelectionChange(
+            new Set(graph.atoms.map((a) => a.id)),
+            new Set(graph.bonds.map((b) => b.id))
+          );
+          onToolChange('select');
+        }
+        return;
+      }
+
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedAtomIds.size > 0 || selectedBondIds.size > 0) {
           e.preventDefault();
           onCommitGraph(deleteAtomsAndBonds(graph, selectedAtomIds, selectedBondIds));
-          setSelectedAtomIds(new Set());
-          setSelectedBondIds(new Set());
+          onSelectionChange(new Set(), new Set());
         } else if (hoveredAtomId) {
           e.preventDefault();
           onCommitGraph(deleteAtomsAndBonds(graph, new Set([hoveredAtomId]), new Set()));
@@ -244,11 +285,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       }
 
       if (e.key === 'Escape') {
-        setSelectedAtomIds(new Set());
-        setSelectedBondIds(new Set());
+        onSelectionChange(new Set(), new Set());
         setBondDrag(null);
         setChainDrag(null);
         setMarquee(null);
+        setRotateDrag(null);
+        setLiveGraphOverride(null);
         return;
       }
 
@@ -274,7 +316,16 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [graph, hoveredAtomId, hoveredBondId, selectedAtomIds, selectedBondIds, onCommitGraph]);
+  }, [
+    graph,
+    hoveredAtomId,
+    hoveredBondId,
+    selectedAtomIds,
+    selectedBondIds,
+    onCommitGraph,
+    onSelectionChange,
+    onToolChange,
+  ]);
 
   const updateHoverTargets = (worldPt: Point) => {
     const atom = findNearestAtom(worldPt, displayGraph.atoms, ATOM_HIT_RADIUS);
@@ -288,7 +339,41 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     }
   };
 
+  /**
+   * Right-click inside canvas toggles Eraser <-> Single Bond drawing cleanly.
+   */
+  const handleContextMenu = (e: React.MouseEvent<SVGSVGElement>) => {
+    e.preventDefault();
+    setBondDrag(null);
+    setChainDrag(null);
+    setMarquee(null);
+    setRotateDrag(null);
+    setLiveGraphOverride(null);
+    onToolChange(activeTool === 'erase' ? 'bond-single' : 'erase');
+  };
+
+  const handleRotateHandlePointerDown = (e: React.PointerEvent<SVGGElement>) => {
+    if (e.button !== 0 || selectedAtomIds.size < 2) return;
+    e.stopPropagation();
+    svgRef.current?.setPointerCapture(e.pointerId);
+    const pivot = getSelectionCentroid(displayGraph, selectedAtomIds);
+    if (!pivot) return;
+    const worldPt = clientToWorld(e.clientX, e.clientY);
+    const startAngle = Math.atan2(worldPt.y - pivot.y, worldPt.x - pivot.x);
+    setRotateDrag({
+      baseGraph: displayGraph,
+      rotatingAtomIds: new Set(selectedAtomIds),
+      pivot,
+      startPointerAngle: startAngle,
+      currentDeltaRad: 0,
+      moved: false,
+    });
+  };
+
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    // Ignore right-click here; handled by onContextMenu toggle
+    if (e.button === 2) return;
+
     (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
 
     // Middle mouse button or Space+click => Pan
@@ -394,14 +479,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     if (activeTool === 'select') {
       if (hitAtom) {
         let nextSel = new Set(selectedAtomIds);
+        let nextBonds = new Set(selectedBondIds);
         if (e.shiftKey) {
           if (nextSel.has(hitAtom.id)) nextSel.delete(hitAtom.id);
           else nextSel.add(hitAtom.id);
         } else if (!nextSel.has(hitAtom.id)) {
           nextSel = new Set([hitAtom.id]);
-          setSelectedBondIds(new Set());
+          nextBonds = new Set();
         }
-        setSelectedAtomIds(nextSel);
+        onSelectionChange(nextSel, nextBonds);
         setMoveDrag({
           startWorld: worldPt,
           baseGraph: displayGraph,
@@ -411,8 +497,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       } else if (hitBond) {
         const nextAtoms = new Set([hitBond.from, hitBond.to]);
         const nextBonds = new Set([hitBond.id]);
-        setSelectedAtomIds(nextAtoms);
-        setSelectedBondIds(nextBonds);
+        onSelectionChange(nextAtoms, nextBonds);
         setMoveDrag({
           startWorld: worldPt,
           baseGraph: displayGraph,
@@ -421,8 +506,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         });
       } else {
         if (!e.shiftKey) {
-          setSelectedAtomIds(new Set());
-          setSelectedBondIds(new Set());
+          onSelectionChange(new Set(), new Set());
         }
         setMarquee({ start: worldPt, current: worldPt });
       }
@@ -441,6 +525,36 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
     const worldPt = clientToWorld(e.clientX, e.clientY);
     setCursorWorld(worldPt);
+
+    if (rotateDrag) {
+      const curAngle = Math.atan2(
+        worldPt.y - rotateDrag.pivot.y,
+        worldPt.x - rotateDrag.pivot.x
+      );
+      let deltaRad = curAngle - rotateDrag.startPointerAngle;
+      while (deltaRad > Math.PI) deltaRad -= Math.PI * 2;
+      while (deltaRad < -Math.PI) deltaRad += Math.PI * 2;
+
+      if (e.shiftKey) {
+        // Strict 15° snap when Shift is held
+        deltaRad = snapAngle(deltaRad, 15);
+      } else {
+        // Gentle magnetic snap to common chemical angles (0, ±30, ±45, ±60, ±90, ...)
+        const deg = (deltaRad * 180) / Math.PI;
+        for (const targetDeg of SOFT_SNAP_DEGREES) {
+          if (Math.abs(deg - targetDeg) <= 2.5) {
+            deltaRad = (targetDeg * Math.PI) / 180;
+            break;
+          }
+        }
+      }
+
+      setLiveGraphOverride(
+        rotateAtoms(rotateDrag.baseGraph, rotateDrag.rotatingAtomIds, deltaRad, rotateDrag.pivot)
+      );
+      setRotateDrag({ ...rotateDrag, currentDeltaRad: deltaRad, moved: true });
+      return;
+    }
 
     if (bondDrag) {
       const dragDist = dist(bondDrag.originPoint, worldPt);
@@ -504,6 +618,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const handlePointerUp = () => {
     if (panDrag) {
       setPanDrag(null);
+      return;
+    }
+
+    if (rotateDrag) {
+      if (rotateDrag.moved && liveGraphOverride) {
+        onCommitGraph(liveGraphOverride);
+      }
+      setLiveGraphOverride(null);
+      setRotateDrag(null);
       return;
     }
 
@@ -608,8 +731,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             pickedBonds.add(b.id);
           }
         }
-        setSelectedAtomIds(pickedAtoms);
-        setSelectedBondIds(pickedBonds);
+        onSelectionChange(pickedAtoms, pickedBonds);
       }
       setMarquee(null);
     }
@@ -640,19 +762,23 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     });
   };
 
-  const cursorClass = panDrag || spacePressed
-    ? 'cursor-grab'
-    : activeTool === 'erase'
-    ? 'cursor-eraser'
-    : activeTool === 'select'
-    ? 'cursor-default'
-    : 'cursor-crosshair';
+  const cursorClass =
+    panDrag || spacePressed || rotateDrag
+      ? 'cursor-grab'
+      : activeTool === 'erase'
+      ? 'cursor-eraser'
+      : activeTool === 'select'
+      ? 'cursor-default'
+      : 'cursor-crosshair';
+
+  const rotateAngleDeg = rotateDrag ? Math.round((rotateDrag.currentDeltaRad * 180) / Math.PI) : 0;
 
   return (
     <div className="canvas-wrapper">
       <svg
         ref={svgRef}
         className={`sketch-svg ${cursorClass}`}
+        onContextMenu={handleContextMenu}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -790,7 +916,79 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             );
           })}
 
-          {/* 3. Ghost Preview: Bond Drag */}
+          {/* 3. Selection Bounding Box & Direct Rotate Handle */}
+          {selectionBox && !marquee && (
+            <g>
+              <rect
+                x={selectionBox.x}
+                y={selectionBox.y}
+                width={selectionBox.width}
+                height={selectionBox.height}
+                rx={6}
+                fill="none"
+                stroke="#2563eb"
+                strokeWidth={1.2}
+                strokeDasharray="4 3"
+                opacity={0.7}
+                style={{ pointerEvents: 'none' }}
+              />
+              <line
+                x1={selectionBox.handleX}
+                y1={selectionBox.y}
+                x2={selectionBox.handleX}
+                y2={selectionBox.handleY + 9}
+                stroke="#2563eb"
+                strokeWidth={1.4}
+                opacity={0.75}
+                style={{ pointerEvents: 'none' }}
+              />
+              <g
+                className="rotate-handle"
+                transform={`translate(${selectionBox.handleX}, ${selectionBox.handleY})`}
+                onPointerDown={handleRotateHandlePointerDown}
+                style={{ cursor: 'grab' }}
+              >
+                <title>드래그하여 선택 영역 회전 (Shift: 15° 스냅)</title>
+                <circle cx={0} cy={0} r={10} fill="#2563eb" stroke="#ffffff" strokeWidth={2} />
+                <path
+                  d="M -3.5 -1 A 4 4 0 1 1 2.2 3.4 M 2.5 -3.6 L 3.8 -0.8 L 0.9 -0.6"
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  style={{ pointerEvents: 'none' }}
+                />
+              </g>
+              {rotateDrag && (
+                <g style={{ pointerEvents: 'none' }}>
+                  <circle
+                    cx={rotateDrag.pivot.x}
+                    cy={rotateDrag.pivot.y}
+                    r={3.5}
+                    fill="#2563eb"
+                    stroke="#ffffff"
+                    strokeWidth={1.5}
+                  />
+                  <g transform={`translate(${selectionBox.handleX + 26}, ${selectionBox.handleY})`}>
+                    <rect x={-18} y={-10} width={38} height={20} rx={10} fill="#0f172a" />
+                    <text
+                      x={1}
+                      y={3.5}
+                      textAnchor="middle"
+                      fontSize="10.5"
+                      fontWeight="700"
+                      fill="#ffffff"
+                    >
+                      {rotateAngleDeg > 0 ? `+${rotateAngleDeg}°` : `${rotateAngleDeg}°`}
+                    </text>
+                  </g>
+                </g>
+              )}
+            </g>
+          )}
+
+          {/* 4. Ghost Preview: Bond Drag */}
           {bondDrag && bondDrag.hasDragged && (
             <g opacity={0.8} style={{ pointerEvents: 'none' }}>
               <line
@@ -814,7 +1012,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             </g>
           )}
 
-          {/* 4. Ghost Preview: Zig-zag Carbon Chain */}
+          {/* 5. Ghost Preview: Zig-zag Carbon Chain */}
           {chainDrag && chainDrag.points.length >= 2 && (
             <g opacity={0.85} style={{ pointerEvents: 'none' }}>
               <polyline
@@ -847,7 +1045,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             </g>
           )}
 
-          {/* 5. Ghost Preview: Cyclic Ring Template */}
+          {/* 6. Ghost Preview: Cyclic Ring Template */}
           {ringPreview && (
             <g opacity={0.62} style={{ pointerEvents: 'none' }}>
               {ringPreview.edges.map((e, idx) => {
@@ -911,7 +1109,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             </g>
           )}
 
-          {/* 6. Marquee Selection Box */}
+          {/* 7. Marquee Selection Box */}
           {marquee && (
             <rect
               x={Math.min(marquee.start.x, marquee.current.x)}
@@ -932,7 +1130,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         <div className="empty-hint" style={{ pointerEvents: 'none' }}>
           <div className="empty-hint-title">캔버스를 클릭하거나 드래그하여 구조를 그리세요</div>
           <div className="empty-hint-sub">
-            결합선 클릭·드래그 · 고리 템플릿 클릭(기존 결합에 올리면 축합 고리) · 원자 호버 후 O/N/S/F 키 입력
+            결합선 클릭·드래그 · 고리 템플릿 클릭(기존 결합 위 축합) · 우클릭: 지우개↔단일결합 전환
           </div>
         </div>
       )}

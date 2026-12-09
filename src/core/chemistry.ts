@@ -1,5 +1,5 @@
-import { checkAtomValence, computeImplicitHydrogens, getElementInfo, toSubscript } from './elements';
-import { FUNCTIONAL_GROUPS } from './functionalGroups';
+import { checkAtomValence, computeImplicitHydrogens, getAdjustedValences, getElementInfo, toSubscript } from './elements';
+import { FUNCTIONAL_GROUPS, getGroupInternalBondOrder } from './functionalGroups';
 import { BOND_LENGTH } from './geometry';
 import { Atom, Bond, FormulaPart, MoleculeGraph, ValenceWarning } from './types';
 
@@ -133,7 +133,14 @@ export function computeBasicChemistry(graph: MoleculeGraph): {
   // Check valence warnings on the user-facing graph first (for highlighting on canvas)
   const valenceWarnings: ValenceWarning[] = [];
   for (const atom of graph.atoms) {
-    const check = checkAtomValence(atom, graph.bonds);
+    let superMax: number | undefined;
+    if (atom.superatom && FUNCTIONAL_GROUPS[atom.superatom]) {
+      const def = FUNCTIONAL_GROUPS[atom.superatom];
+      const attachAtom = def.atoms[0];
+      const maxAttachVal = Math.max(...getAdjustedValences(attachAtom.element, attachAtom.charge ?? atom.charge), 0);
+      superMax = Math.max(0, maxAttachVal - getGroupInternalBondOrder(atom.superatom));
+    }
+    const check = checkAtomValence(atom, graph.bonds, superMax);
     if (!check.valid) {
       valenceWarnings.push({
         atomId: atom.id,

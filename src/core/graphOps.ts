@@ -1,10 +1,36 @@
 import { expandSuperatoms } from './chemistry';
+import { getBondOrderSum } from './elements';
+import { NATIVE_ELEMENT_GROUPS } from './functionalGroups';
 import { findNearestAtom, RingPreview, SNAP_MERGE_RADIUS } from './geometry';
 import { Atom, Bond, BondOrder, BondStereo, MoleculeGraph, Point } from './types';
 
 let idSeq = 1;
 export function nextId(prefix: 'a' | 'b'): string {
   return `${prefix}_${Date.now().toString(36)}_${idSeq++}`;
+}
+
+/**
+ * Keep superatoms valence-consistent after any bond, ring, or group edit:
+ * - Single-heavy-atom groups (OH -> O, NH2 -> N) become native elements so H counts
+ *   recalculate automatically (e.g. -NH2 in middle of carbon chain becomes -NH-).
+ * - Terminal 'Me' becomes normal skeletal carbon once connected to >= 2 bonds.
+ */
+export function normalizeSuperatomsForValence(graph: MoleculeGraph): MoleculeGraph {
+  let changed = false;
+  const atoms = graph.atoms.map((a) => {
+    if (!a.superatom) return a;
+    const nativeEl = NATIVE_ELEMENT_GROUPS[a.superatom];
+    if (nativeEl) {
+      changed = true;
+      return { ...a, element: nativeEl, superatom: undefined };
+    }
+    if (a.superatom === 'Me' && getBondOrderSum(a.id, graph.bonds) >= 2) {
+      changed = true;
+      return { ...a, element: 'C', superatom: undefined };
+    }
+    return a;
+  });
+  return changed ? { ...graph, atoms } : graph;
 }
 
 export function findBondBetween(graph: MoleculeGraph, a1: string, a2: string): Bond | undefined {
@@ -57,7 +83,7 @@ export function addOrUpdateBond(
     bonds.push({ id: nextId('b'), from: fromId, to: toId, order, stereo });
   }
 
-  return { ...graph, atoms, bonds };
+  return normalizeSuperatomsForValence({ ...graph, atoms, bonds });
 }
 
 export function cycleOrSetBond(
@@ -86,7 +112,7 @@ export function cycleOrSetBond(
     }
     return b;
   });
-  return { ...graph, bonds };
+  return normalizeSuperatomsForValence({ ...graph, bonds });
 }
 
 export function applyRingPreview(graph: MoleculeGraph, preview: RingPreview): MoleculeGraph {
@@ -116,7 +142,7 @@ export function applyRingPreview(graph: MoleculeGraph, preview: RingPreview): Mo
     }
   }
 
-  return { ...graph, atoms, bonds };
+  return normalizeSuperatomsForValence({ ...graph, atoms, bonds });
 }
 
 export function applyChainPoints(
@@ -155,12 +181,18 @@ export function setAtomElement(graph: MoleculeGraph, atomId: string, element: st
 }
 
 export function setAtomSuperatom(graph: MoleculeGraph, atomId: string, groupId: string): MoleculeGraph {
-  return {
+  const nativeEl = NATIVE_ELEMENT_GROUPS[groupId];
+  const updated: MoleculeGraph = {
     ...graph,
-    atoms: graph.atoms.map((a) =>
-      a.id === atomId ? { ...a, element: 'C', superatom: groupId, charge: 0 } : a
-    ),
+    atoms: graph.atoms.map((a) => {
+      if (a.id !== atomId) return a;
+      if (nativeEl) {
+        return { ...a, element: nativeEl, superatom: undefined, charge: 0 };
+      }
+      return { ...a, element: 'C', superatom: groupId, charge: 0 };
+    }),
   };
+  return normalizeSuperatomsForValence(updated);
 }
 
 export function addIsolatedAtom(
@@ -169,13 +201,14 @@ export function addIsolatedAtom(
   element: string,
   superatom?: string
 ): MoleculeGraph {
+  const nativeEl = superatom ? NATIVE_ELEMENT_GROUPS[superatom] : undefined;
   const atom: Atom = {
     id: nextId('a'),
-    element,
+    element: nativeEl ?? element,
     x: point.x,
     y: point.y,
     charge: 0,
-    superatom,
+    superatom: nativeEl ? undefined : superatom,
   };
   return { ...graph, atoms: [...graph.atoms, atom] };
 }
@@ -202,8 +235,6 @@ export function deleteAtomsAndBonds(
     (b) => !bondIds.has(b.id) && remainingAtomSet.has(b.from) && remainingAtomSet.has(b.to)
   );
 
-  // Clean up orphaned isolated carbon atoms only if a bond was directly deleted?
-  // Keep user-created isolated atoms intact when deleting a bond, matching ChemDraw behavior.
   return {
     ...graph,
     atoms: remainingAtoms,
@@ -223,6 +254,50 @@ export function translateAtoms(
     atoms: graph.atoms.map((a) =>
       atomIds.has(a.id) ? { ...a, x: a.x + dx, y: a.y + dy } : a
     ),
+  };
+}
+
+export function getSelectionCentroid(graph: MoleculeGraph, atomIds: Set<string>): Point | null {
+  let sx = 0;
+  let sy = 0;
+  let count = 0;
+  for (const a of graph.atoms) {
+    if (atomIds.has(a.id)) {
+      sx += a.x;
+      sy += a.y;
+      count++;
+    }
+  }
+  if (count === 0) return null;
+  return { x: sx / count, y: sy / count };
+}
+
+/**
+ * Rotate a subset of atoms (selected region) by `angleRad` around `pivot` (defaults to selection centroid).
+ */
+export function rotateAtoms(
+  graph: MoleculeGraph,
+  atomIds: Set<string>,
+  angleRad: number,
+  pivot?: Point
+): MoleculeGraph {
+  if (atomIds.size === 0 || Math.abs(angleRad) < 1e-9) return graph;
+  const center = pivot ?? getSelectionCentroid(graph, atomIds);
+  if (!center) return graph;
+  const cosA = Math.cos(angleRad);
+  const sinA = Math.sin(angleRad);
+  return {
+    ...graph,
+    atoms: graph.atoms.map((a) => {
+      if (!atomIds.has(a.id)) return a;
+      const dx = a.x - center.x;
+      const dy = a.y - center.y;
+      return {
+        ...a,
+        x: center.x + dx * cosA - dy * sinA,
+        y: center.y + dx * sinA + dy * cosA,
+      };
+    }),
   };
 }
 

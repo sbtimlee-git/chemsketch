@@ -17,7 +17,7 @@ export const ELEMENTS: Record<string, ElementInfo> = {
   H:  { symbol: 'H',  name: 'Hydrogen',   atomicNumber: 1,  atomicWeight: 1.00794,  exactMass: 1.007825,  valences: [1],       cpkColor: '#475569', organicSubset: false },
   B:  { symbol: 'B',  name: 'Boron',      atomicNumber: 5,  atomicWeight: 10.811,   exactMass: 11.009305, valences: [3],       cpkColor: '#d97706', organicSubset: true },
   C:  { symbol: 'C',  name: 'Carbon',     atomicNumber: 6,  atomicWeight: 12.0107,  exactMass: 12.000000, valences: [4],       cpkColor: '#0f172a', organicSubset: true },
-  N:  { symbol: 'N',  name: 'Nitrogen',   atomicNumber: 7,  atomicWeight: 14.0067,  exactMass: 14.003074, valences: [3, 5],    cpkColor: '#2563eb', organicSubset: true },
+  N:  { symbol: 'N',  name: 'Nitrogen',   atomicNumber: 7,  atomicWeight: 14.0067,  exactMass: 14.003074, valences: [3],       cpkColor: '#2563eb', organicSubset: true },
   O:  { symbol: 'O',  name: 'Oxygen',     atomicNumber: 8,  atomicWeight: 15.9994,  exactMass: 15.994915, valences: [2],       cpkColor: '#dc2626', organicSubset: true },
   F:  { symbol: 'F',  name: 'Fluorine',   atomicNumber: 9,  atomicWeight: 18.9984,  exactMass: 18.998403, valences: [1],       cpkColor: '#16a34a', organicSubset: true },
   Na: { symbol: 'Na', name: 'Sodium',     atomicNumber: 11, atomicWeight: 22.98977, exactMass: 22.989769, valences: [1],       cpkColor: '#7c3aed', organicSubset: false },
@@ -118,15 +118,18 @@ export function computeImplicitHydrogens(atom: Atom, bonds: Bond[]): number {
   return 0;
 }
 
-export function checkAtomValence(atom: Atom, bonds: Bond[]): { valid: boolean; bondOrderSum: number; maxValence: number } {
-  if (atom.superatom) {
-    const bondOrderSum = getBondOrderSum(atom.id, bonds);
-    return { valid: bondOrderSum <= 1, bondOrderSum, maxValence: 1 };
-  }
+export function checkAtomValence(
+  atom: Atom,
+  bonds: Bond[],
+  superatomMaxExternalValence?: number
+): { valid: boolean; bondOrderSum: number; maxValence: number } {
   const bondOrderSum = getBondOrderSum(atom.id, bonds);
+  if (atom.superatom) {
+    const maxValence = superatomMaxExternalValence ?? 1;
+    return { valid: bondOrderSum <= maxValence, bondOrderSum, maxValence };
+  }
   const valences = getAdjustedValences(atom.element, atom.charge);
   const maxValence = Math.max(...valences, 0);
-  // Allow pentavalent N only in standard nitro-like drawings or check strict max
   return {
     valid: bondOrderSum <= maxValence,
     bondOrderSum,
