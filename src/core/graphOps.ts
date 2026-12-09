@@ -1,6 +1,6 @@
 import { expandSuperatoms } from './chemistry';
 import { getBondOrderSum } from './elements';
-import { NATIVE_ELEMENT_GROUPS } from './functionalGroups';
+import { NATIVE_ELEMENT_GROUPS, parseAtomFormulaInput } from './functionalGroups';
 import {
   ATOM_HIT_RADIUS,
   BOND_HIT_DISTANCE,
@@ -269,6 +269,39 @@ export function setAtomSuperatom(graph: MoleculeGraph, atomId: string, groupId: 
     }),
   };
   return normalizeSuperatomsForValence(updated);
+}
+
+/**
+ * Parse a user-typed chemical text (e.g. "OMe", "MeO", "NH2", "COOH", "Cl", "O-", "Et")
+ * and apply it directly to an atom in the molecule graph.
+ */
+export function applyAtomFormula(
+  graph: MoleculeGraph,
+  atomId: string,
+  rawFormula: string
+): { graph: MoleculeGraph; recognized: boolean } {
+  const parsed = parseAtomFormulaInput(rawFormula);
+  if (!parsed) {
+    return { graph, recognized: false };
+  }
+  if (parsed.kind === 'group') {
+    return { graph: setAtomSuperatom(graph, atomId, parsed.groupId), recognized: true };
+  }
+  const updated: MoleculeGraph = {
+    ...graph,
+    atoms: graph.atoms.map((a) =>
+      a.id === atomId
+        ? {
+            ...a,
+            element: parsed.element,
+            charge: parsed.charge,
+            superatom: undefined,
+            showLabel: parsed.showLabel,
+          }
+        : a
+    ),
+  };
+  return { graph: normalizeSuperatomsForValence(updated), recognized: true };
 }
 
 export function addIsolatedAtom(

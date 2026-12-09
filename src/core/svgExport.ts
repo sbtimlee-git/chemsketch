@@ -12,60 +12,140 @@ export interface RenderAtomLabel {
   width: number;
   /** Estimated pill box height in SVG world units */
   height: number;
+  /** SVG text-anchor so bonded atom sits centered on (atom.x, atom.y) */
+  textAnchor: 'start' | 'middle' | 'end';
+  /** Horizontal offset from atom.x for <text x={atom.x + textOffsetX}> */
+  textOffsetX: number;
+  /** Horizontal offset from atom.x of the visual pill box center */
+  boxCenterOffsetX: number;
 }
 
 const ISOLATED_H_FIRST_ELEMENTS = new Set(['O', 'S', 'Se', 'F', 'Cl', 'Br', 'I']);
 
-export function estimateLabelSize(text: string, chargeText: string): { width: number; height: number } {
-  if (!text) return { width: 0, height: 0 };
+export function measureTextWidth(text: string): number {
   let rawW = 0;
   for (const ch of text) {
-    if ('WMOGQ'.includes(ch)) rawW += 10.2;
-    else if (ch >= 'A' && ch <= 'Z') rawW += 9.0;
+    if ('WMOGQ'.includes(ch)) rawW += 10.4;
+    else if (ch >= 'A' && ch <= 'Z') rawW += 9.2;
     else if ('iltfr-'.includes(ch)) rawW += 5.2;
-    else if (ch >= 'a' && ch <= 'z') rawW += 7.6;
+    else if (ch >= 'a' && ch <= 'z') rawW += 7.8;
     else if ('₀₁₂₃₄₅₆₇₈₉'.includes(ch)) rawW += 6.4;
     else rawW += 8.2;
   }
-  if (chargeText) {
-    rawW += chargeText.length * 6.5;
-  }
+  return rawW;
+}
+
+export function estimateLabelSize(text: string, chargeText: string): { width: number; height: number } {
+  if (!text) return { width: 0, height: 0 };
+  const rawW = measureTextWidth(text) + (chargeText ? chargeText.length * 6.5 : 0);
   return {
     width: Math.max(16, Math.ceil(rawW + 6)),
     height: 19,
   };
 }
 
+function buildAlignedLabel(
+  text: string,
+  chargeText: string,
+  color: string,
+  anchorSymbol: string,
+  left: boolean,
+  centered: boolean
+): RenderAtomLabel {
+  const baseW = measureTextWidth(text);
+  const chargeW = chargeText ? chargeText.length * 6.5 : 0;
+  const totalW = baseW + chargeW;
+  const width = Math.max(16, Math.ceil(totalW + 6));
+  const height = 19;
+
+  if (centered || (text === anchorSymbol && !chargeText)) {
+    return {
+      text,
+      chargeText,
+      color,
+      visible: true,
+      width,
+      height,
+      textAnchor: 'middle',
+      textOffsetX: 0,
+      boxCenterOffsetX: 0,
+    };
+  }
+
+  if (!left) {
+    // Bond approaches from left/vertical: anchor atom is at start of label (e.g. —NH₂, —OMe, —COOH)
+    const anchorW =
+      anchorSymbol && text.startsWith(anchorSymbol)
+        ? measureTextWidth(anchorSymbol)
+        : Math.min(baseW, 12);
+    return {
+      text,
+      chargeText,
+      color,
+      visible: true,
+      width,
+      height,
+      textAnchor: 'start',
+      textOffsetX: -anchorW / 2,
+      boxCenterOffsetX: (totalW - anchorW) / 2,
+    };
+  }
+
+  // Bond approaches from right: anchor atom is at end of label (e.g. H₂N—, MeO—, HOOC—)
+  const anchorW =
+    anchorSymbol && text.endsWith(anchorSymbol)
+      ? measureTextWidth(anchorSymbol)
+      : Math.min(baseW, 12);
+  return {
+    text,
+    chargeText,
+    color,
+    visible: true,
+    width,
+    height,
+    textAnchor: 'end',
+    textOffsetX: anchorW / 2 + chargeW,
+    boxCenterOffsetX: anchorW / 2 + chargeW - totalW / 2,
+  };
+}
+
+const HIDDEN_LABEL: RenderAtomLabel = {
+  text: '',
+  chargeText: '',
+  color: '#0f172a',
+  visible: false,
+  width: 0,
+  height: 0,
+  textAnchor: 'middle',
+  textOffsetX: 0,
+  boxCenterOffsetX: 0,
+};
+
 export function getAtomRenderLabel(
   atom: Atom,
   graph: MoleculeGraph,
   useCpkColors: boolean
 ): RenderAtomLabel {
+  const degree = graph.bonds.reduce((acc, b) => acc + (b.from === atom.id || b.to === atom.id ? 1 : 0), 0);
+
   if (atom.superatom && FUNCTIONAL_GROUPS[atom.superatom]) {
     const def = FUNCTIONAL_GROUPS[atom.superatom];
     const left = shouldPutHydrogensOnLeft(atom, graph);
     const extBondOrder = getBondOrderSum(atom.id, graph.bonds);
     const dyn = getDynamicSuperatomLabel(atom.superatom, extBondOrder, left);
+    if (!dyn.visible) return HIDDEN_LABEL;
     const color = useCpkColors ? getElementInfo(def.colorElement).cpkColor : '#0f172a';
     const chargeText = formatCharge(atom.charge);
-    const size = dyn.visible ? estimateLabelSize(dyn.text, chargeText) : { width: 0, height: 0 };
-    return {
-      text: dyn.text,
-      chargeText,
-      color,
-      visible: dyn.visible,
-      width: size.width,
-      height: size.height,
-    };
+    const anchorEl = def.atoms[0]?.element ?? atom.element;
+    return buildAlignedLabel(dyn.text, chargeText, color, anchorEl, left, degree === 0);
   }
 
-  const degree = graph.bonds.reduce((acc, b) => acc + (b.from === atom.id || b.to === atom.id ? 1 : 0), 0);
   const impH = computeImplicitHydrogens(atom, graph.bonds);
   const chargeText = formatCharge(atom.charge);
 
   // Standard skeletal rule: hide Carbon unless isolated, formally charged, or explicitly toggled via showLabel
   if (atom.element === 'C' && degree > 0 && atom.charge === 0 && !atom.showLabel) {
-    return { text: '', chargeText: '', color: '#0f172a', visible: false, width: 0, height: 0 };
+    return HIDDEN_LABEL;
   }
 
   const info = getElementInfo(atom.element);
@@ -76,21 +156,13 @@ export function getAtomRenderLabel(
       ? ISOLATED_H_FIRST_ELEMENTS.has(atom.element)
       : shouldPutHydrogensOnLeft(atom, graph);
   const text = hPart && left ? `${hPart}${atom.element}` : `${atom.element}${hPart}`;
-  const size = estimateLabelSize(text, chargeText);
 
-  return {
-    text,
-    chargeText,
-    color,
-    visible: true,
-    width: size.width,
-    height: size.height,
-  };
+  return buildAlignedLabel(text, chargeText, color, atom.element, left, degree === 0);
 }
 
 /**
- * Compute exact ray-box clipped endpoints so bond lines stop neatly at the outer border
- * of both single-character ('O', 'N') and multi-character ('COOH', 'NH₂', 'CONH₂') labels.
+ * Compute exact ray-vs-shifted-box clipped endpoints so bond lines stop neatly at the outer border
+ * of anchor-aligned labels (e.g. pointing straight at N in —NH₂ / H₂N— and O in —OMe / MeO—).
  */
 export function computeClippedBondCoords(
   a1: Atom,
@@ -104,17 +176,22 @@ export function computeClippedBondCoords(
   const ux = dx / len;
   const uy = dy / len;
 
-  const boxPad = (lbl: RenderAtomLabel): number => {
+  const boxPad = (lbl: RenderAtomLabel, rx: number, ry: number): number => {
     if (!lbl.visible) return 0;
-    const halfW = lbl.width / 2 + 1.5;
+    const minX = lbl.boxCenterOffsetX - lbl.width / 2 - 1.5;
+    const maxX = lbl.boxCenterOffsetX + lbl.width / 2 + 1.5;
     const halfH = lbl.height / 2 + 1.0;
-    const tx = Math.abs(ux) > 1e-4 ? halfW / Math.abs(ux) : Infinity;
-    const ty = Math.abs(uy) > 1e-4 ? halfH / Math.abs(uy) : Infinity;
-    return Math.min(tx, ty, len * 0.44);
+
+    let tx = Infinity;
+    if (rx > 1e-4) tx = maxX > 0 ? maxX / rx : 0;
+    else if (rx < -1e-4) tx = minX < 0 ? minX / rx : 0;
+
+    const ty = Math.abs(ry) > 1e-4 ? halfH / Math.abs(ry) : Infinity;
+    return Math.max(0, Math.min(tx, ty, len * 0.44));
   };
 
-  const pad1 = boxPad(l1);
-  const pad2 = boxPad(l2);
+  const pad1 = boxPad(l1, ux, uy);
+  const pad2 = boxPad(l2, -ux, -uy);
 
   return {
     x1: a1.x + ux * pad1,
@@ -293,15 +370,29 @@ export function exportToSvgString(
     return `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120"></svg>`;
   }
 
+  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
+  const labels = new Map<string, RenderAtomLabel>();
+  for (const a of graph.atoms) {
+    labels.set(a.id, getAtomRenderLabel(a, graph, useCpkColors));
+  }
+
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
   let maxY = -Infinity;
   for (const a of graph.atoms) {
-    minX = Math.min(minX, a.x);
-    maxX = Math.max(maxX, a.x);
-    minY = Math.min(minY, a.y);
-    maxY = Math.max(maxY, a.y);
+    const lbl = labels.get(a.id);
+    if (lbl?.visible) {
+      minX = Math.min(minX, a.x + lbl.boxCenterOffsetX - lbl.width / 2);
+      maxX = Math.max(maxX, a.x + lbl.boxCenterOffsetX + lbl.width / 2);
+      minY = Math.min(minY, a.y - lbl.height / 2);
+      maxY = Math.max(maxY, a.y + lbl.height / 2);
+    } else {
+      minX = Math.min(minX, a.x);
+      maxX = Math.max(maxX, a.x);
+      minY = Math.min(minY, a.y);
+      maxY = Math.max(maxY, a.y);
+    }
   }
   for (const ann of annotations) {
     if (ann.type === 'arrow') {
@@ -322,11 +413,6 @@ export function exportToSvgString(
   const vw = Math.max(120, maxX - minX + padding * 2);
   const vh = Math.max(100, maxY - minY + padding * 2);
 
-  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
-  const labels = new Map<string, RenderAtomLabel>();
-  for (const a of graph.atoms) {
-    labels.set(a.id, getAtomRenderLabel(a, graph, useCpkColors));
-  }
   const ringCentroids = findBondRingCentroids(graph);
 
   const bondParts: string[] = [];
@@ -351,9 +437,11 @@ export function exportToSvgString(
   for (const a of graph.atoms) {
     const lbl = labels.get(a.id)!;
     if (!lbl.visible) continue;
+    const rectX = a.x + lbl.boxCenterOffsetX - lbl.width / 2;
+    const textX = a.x + lbl.textOffsetX;
     atomParts.push(
-      `<rect x="${(a.x - lbl.width / 2).toFixed(2)}" y="${(a.y - lbl.height / 2).toFixed(2)}" width="${lbl.width.toFixed(2)}" height="${lbl.height.toFixed(2)}" rx="6" fill="${transparent ? 'none' : '#ffffff'}" />`,
-      `<text x="${a.x.toFixed(2)}" y="${(a.y + 5).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, Helvetica, sans-serif" font-size="14" font-weight="600" fill="${lbl.color}">${escapeXml(lbl.text)}${
+      `<rect x="${rectX.toFixed(2)}" y="${(a.y - lbl.height / 2).toFixed(2)}" width="${lbl.width.toFixed(2)}" height="${lbl.height.toFixed(2)}" rx="6" fill="${transparent ? 'none' : '#ffffff'}" />`,
+      `<text x="${textX.toFixed(2)}" y="${(a.y + 5).toFixed(2)}" text-anchor="${lbl.textAnchor}" font-family="Inter, Arial, Helvetica, sans-serif" font-size="14" font-weight="600" fill="${lbl.color}">${escapeXml(lbl.text)}${
         lbl.chargeText ? `<tspan dy="-6" font-size="10">${escapeXml(lbl.chargeText)}</tspan>` : ''
       }</text>`
     );

@@ -343,6 +343,153 @@ export function clean2DLayout(
 }
 
 /**
+ * Clean 2D coordinates for ONLY the selected subset of atoms while keeping all unselected
+ * atoms/bonds fixed in place. If the selection is connected to unselected atoms via boundary
+ * bonds, aligns the cleaned fragment back onto its attachment anchor using 2D Procrustes rotation.
+ */
+export function cleanSelected2DLayout(
+  graph: MoleculeGraph,
+  selectedAtomIds: Set<string>,
+  fallbackCenter: { x: number; y: number } = { x: 420, y: 280 }
+): MoleculeGraph {
+  if (selectedAtomIds.size < 2 || selectedAtomIds.size >= graph.atoms.length) {
+    return clean2DLayout(graph, fallbackCenter);
+  }
+
+  const subAtoms = graph.atoms.filter((a) => selectedAtomIds.has(a.id));
+  if (subAtoms.length < 2) return graph;
+  const subBonds = graph.bonds.filter(
+    (b) => selectedAtomIds.has(b.from) && selectedAtomIds.has(b.to)
+  );
+  if (subBonds.length === 0) return graph;
+
+  const subGraph: MoleculeGraph = { atoms: subAtoms, bonds: subBonds };
+  const expandedSub = expandSuperatoms(subGraph);
+
+  const oldCx = subAtoms.reduce((s, a) => s + a.x, 0) / subAtoms.length;
+  const oldCy = subAtoms.reduce((s, a) => s + a.y, 0) / subAtoms.length;
+
+  const molfile = toMolfile(subGraph);
+  const oclMol = OCL.Molecule.fromMolfile(molfile);
+  oclMol.ensureHelperArrays(OCL.Molecule.cHelperParities);
+  oclMol.inventCoordinates();
+  const cleanedMol = oclMol.toMolfile();
+  const laidOut = fromMolfile(cleanedMol, { x: oldCx, y: oldCy });
+
+  if (laidOut.atoms.length < expandedSub.atoms.length) {
+    return graph;
+  }
+
+  // Map original selected atom IDs to their freshly cleaned coordinates
+  const rawPosById = new Map<string, { x: number; y: number }>();
+  const laidOutIdxToOrigId = new Map<string, string>();
+  for (let i = 0; i < expandedSub.atoms.length; i++) {
+    const origId = expandedSub.atoms[i].id;
+    laidOutIdxToOrigId.set(laidOut.atoms[i].id, origId);
+    if (selectedAtomIds.has(origId)) {
+      rawPosById.set(origId, { x: laidOut.atoms[i].x, y: laidOut.atoms[i].y });
+    }
+  }
+
+  // Determine alignment anchor: attachment atoms if connected to unselected structure, else centroid
+  const attachIds = new Set<string>();
+  for (const b of graph.bonds) {
+    const fIn = selectedAtomIds.has(b.from);
+    const tIn = selectedAtomIds.has(b.to);
+    if (fIn && !tIn) attachIds.add(b.from);
+    else if (tIn && !fIn) attachIds.add(b.to);
+  }
+
+  let anchorOldX = oldCx;
+  let anchorOldY = oldCy;
+  let anchorNewX = 0;
+  let anchorNewY = 0;
+  let rotCos = 1;
+  let rotSin = 0;
+
+  if (attachIds.size > 0) {
+    const attachAtoms = subAtoms.filter((a) => attachIds.has(a.id));
+    anchorOldX = attachAtoms.reduce((s, a) => s + a.x, 0) / attachAtoms.length;
+    anchorOldY = attachAtoms.reduce((s, a) => s + a.y, 0) / attachAtoms.length;
+    anchorNewX =
+      attachAtoms.reduce((s, a) => s + (rawPosById.get(a.id)?.x ?? a.x), 0) / attachAtoms.length;
+    anchorNewY =
+      attachAtoms.reduce((s, a) => s + (rawPosById.get(a.id)?.y ?? a.y), 0) / attachAtoms.length;
+
+    // 2D Procrustes optimal rotation around the attachment anchor to preserve natural orientation
+    let num = 0;
+    let den = 0;
+    for (const a of subAtoms) {
+      const np = rawPosById.get(a.id);
+      if (!np) continue;
+      const nx = np.x - anchorNewX;
+      const ny = np.y - anchorNewY;
+      const ox = a.x - anchorOldX;
+      const oy = a.y - anchorOldY;
+      num += nx * oy - ny * ox;
+      den += nx * ox + ny * oy;
+    }
+    if (Math.hypot(num, den) > 1e-4) {
+      const theta = Math.atan2(num, den);
+      rotCos = Math.cos(theta);
+      rotSin = Math.sin(theta);
+    }
+  } else {
+    anchorNewX =
+      subAtoms.reduce((s, a) => s + (rawPosById.get(a.id)?.x ?? a.x), 0) / subAtoms.length;
+    anchorNewY =
+      subAtoms.reduce((s, a) => s + (rawPosById.get(a.id)?.y ?? a.y), 0) / subAtoms.length;
+  }
+
+  const finalPosById = new Map<string, { x: number; y: number }>();
+  for (const a of subAtoms) {
+    const np = rawPosById.get(a.id);
+    if (!np) continue;
+    const rx = np.x - anchorNewX;
+    const ry = np.y - anchorNewY;
+    finalPosById.set(a.id, {
+      x: anchorOldX + rx * rotCos - ry * rotSin,
+      y: anchorOldY + rx * rotSin + ry * rotCos,
+    });
+  }
+
+  // Preserve updated wedge/dash orientation from OCL inside the cleaned selection
+  const stereoByPair = new Map<string, { from: string; to: string; stereo: 'none' | 'wedge' | 'dash' }>();
+  for (const lb of laidOut.bonds) {
+    const fOrig = laidOutIdxToOrigId.get(lb.from);
+    const tOrig = laidOutIdxToOrigId.get(lb.to);
+    if (fOrig && tOrig && selectedAtomIds.has(fOrig) && selectedAtomIds.has(tOrig)) {
+      const key = fOrig < tOrig ? `${fOrig}|${tOrig}` : `${tOrig}|${fOrig}`;
+      stereoByPair.set(key, { from: fOrig, to: tOrig, stereo: lb.stereo });
+    }
+  }
+
+  const nextAtoms = graph.atoms.map((a) => {
+    const p = finalPosById.get(a.id);
+    return p ? { ...a, x: p.x, y: p.y } : a;
+  });
+
+  const nextBonds = graph.bonds.map((b) => {
+    if (!selectedAtomIds.has(b.from) || !selectedAtomIds.has(b.to)) return b;
+    const key = b.from < b.to ? `${b.from}|${b.to}` : `${b.to}|${b.from}`;
+    const updated = stereoByPair.get(key);
+    if (!updated) return b;
+    return {
+      ...b,
+      from: updated.from,
+      to: updated.to,
+      stereo: updated.stereo,
+    };
+  });
+
+  return {
+    ...graph,
+    atoms: nextAtoms,
+    bonds: nextBonds,
+  };
+}
+
+/**
  * Compute IUPAC Cahn-Ingold-Prelog (CIP) stereochemical labels:
  * - Chiral centers: (R) / (S)
  * - Stereogenic double bonds: (E) / (Z)

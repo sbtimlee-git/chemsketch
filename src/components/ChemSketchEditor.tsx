@@ -27,6 +27,7 @@ import {
 import { detectEmbedConfig, setupEmbedBridge } from '../bridge/embedBridge';
 import {
   clean2DLayout,
+  cleanSelected2DLayout,
   computeFullProperties,
   computeMultiMoleculeProperties,
   EXAMPLE_MOLECULES,
@@ -37,6 +38,7 @@ import { expandSuperatoms } from '../core/chemistry';
 import { RING_TEMPLATES } from '../core/geometry';
 import { cloneSelection, flipAtoms, rotateAtoms } from '../core/graphOps';
 import { toMolfile, toSdf } from '../core/molfile';
+import { exportToPngBlob } from '../core/svgExport';
 import { Atom, Bond, CoreRingTemplateId, ExportPayload, MoleculeGraph, RingTemplateId, ToolType } from '../core/types';
 import { ExportModal, ImportModal } from './ImportExportModals';
 import { LeftPaletteFlyouts } from './LeftPaletteFlyouts';
@@ -94,7 +96,7 @@ const TOOL_HINTS: Record<ToolType, string> = {
   'charge-minus': '음전하(−): 원자를 클릭해 형식 전하 −1 감소 (암묵적 수소 자동 재계산)',
   arrow: '반응 화살표(→): 클릭 또는 드래그로 화살표 배치, 화살표 더블클릭으로 위/아래 반응 조건 입력',
   plus: '반응 플러스(+): 클릭하여 반응물·생성물 사이에 + 기호 배치',
-  text: '텍스트 주석: 캔버스 클릭으로 노트 추가, 기존 텍스트 더블클릭으로 수정',
+  text: '텍스트/화학식: 분자 원자를 클릭해 OMe·NH₂·COOH 등 화학식 입력 (빈 공간 클릭 시 텍스트 주석)',
 };
 
 export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
@@ -128,7 +130,13 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
   const canvasAreaRef = useRef<HTMLDivElement | null>(null);
   const bridgeRef = useRef<ReturnType<typeof setupEmbedBridge> | null>(null);
-  const clipboardRef = useRef<{ atoms: Atom[]; bonds: Bond[]; pasteCount: number } | null>(null);
+  const clipboardRef = useRef<{
+    atoms: Atom[];
+    bonds: Bond[];
+    pasteCount: number;
+    molSignature: string;
+    wroteSystemClipboard: boolean;
+  } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -408,29 +416,61 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         );
         if (copiedAtoms.length > 0) {
           e.preventDefault();
-          clipboardRef.current = { atoms: copiedAtoms, bonds: copiedBonds, pasteCount: 0 };
-          showToast(`${copiedAtoms.length}개 원자 복사됨 (Ctrl+V로 붙여넣기)`);
-        }
-        return;
-      }
+          const subGraph: MoleculeGraph = {
+            atoms: copiedAtoms,
+            bonds: copiedBonds,
+            name: graph.name,
+          };
+          const molfile = toMolfile(subGraph);
+          const clipEntry = {
+            atoms: copiedAtoms,
+            bonds: copiedBonds,
+            pasteCount: 0,
+            molSignature: molfile,
+            wroteSystemClipboard: false,
+          };
+          clipboardRef.current = clipEntry;
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
-        const clip = clipboardRef.current;
-        if (clip && clip.atoms.length > 0) {
-          e.preventDefault();
-          clip.pasteCount += 1;
-          const offset = { x: 30 * clip.pasteCount, y: 30 * clip.pasteCount };
-          const { graph: nextGraph, pastedAtomIds, pastedBondIds } = cloneSelection(
-            graph,
-            clip.atoms,
-            clip.bonds,
-            offset
-          );
-          commitGraph(nextGraph);
-          setSelectedAtomIds(pastedAtomIds);
-          setSelectedBondIds(pastedBondIds);
-          setActiveTool('select');
-          showToast('구조를 붙여넣었습니다.');
+          // Write BOTH high-DPI transparent PNG (PowerPoint / Word / Slides)
+          // AND MDL V2000 MOLfile text (ChemDraw / MarvinSketch / Ketcher) to system clipboard!
+          if (typeof navigator !== 'undefined' && navigator.clipboard) {
+            if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
+              const pngPromise = exportToPngBlob(subGraph, {
+                useCpkColors,
+                transparent: true,
+                scale: 3,
+                stereoLabels: showStereoLabels ? properties.stereo : undefined,
+              });
+              const textBlob = new Blob([molfile], { type: 'text/plain' });
+              navigator.clipboard
+                .write([
+                  new ClipboardItem({
+                    'image/png': pngPromise,
+                    'text/plain': textBlob,
+                  }),
+                ])
+                .then(() => {
+                  clipEntry.wroteSystemClipboard = true;
+                })
+                .catch(() => {
+                  navigator.clipboard
+                    .writeText(molfile)
+                    .then(() => {
+                      clipEntry.wroteSystemClipboard = true;
+                    })
+                    .catch(() => {});
+                });
+            } else if (navigator.clipboard.writeText) {
+              navigator.clipboard
+                .writeText(molfile)
+                .then(() => {
+                  clipEntry.wroteSystemClipboard = true;
+                })
+                .catch(() => {});
+            }
+          }
+
+          showToast(`${copiedAtoms.length}개 원자 복사됨 (PPT 이미지 · ChemDraw MOL)`);
         }
         return;
       }
@@ -467,9 +507,116 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         }
       }
     };
+
+    // Native paste listener handles BOTH internal Ctrl+V AND external ChemDraw/MOL/SMILES paste
+    const onPaste = (e: ClipboardEvent) => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.isContentEditable)
+      ) {
+        return;
+      }
+
+      const rawText = e.clipboardData?.getData('text/plain') ?? '';
+      const trimmed = rawText.trim();
+      const clip = clipboardRef.current;
+
+      // 1. Internal lossless paste if clipboard matches our last copied MOLfile (or system clipboard write was blocked)
+      if (
+        clip &&
+        clip.atoms.length > 0 &&
+        (!trimmed || !clip.wroteSystemClipboard || trimmed === clip.molSignature.trim())
+      ) {
+        e.preventDefault();
+        clip.pasteCount += 1;
+        const offset = { x: 30 * clip.pasteCount, y: 30 * clip.pasteCount };
+        const { graph: nextGraph, pastedAtomIds, pastedBondIds } = cloneSelection(
+          graph,
+          clip.atoms,
+          clip.bonds,
+          offset
+        );
+        commitGraph(nextGraph);
+        setSelectedAtomIds(pastedAtomIds);
+        setSelectedBondIds(pastedBondIds);
+        setActiveTool('select');
+        showToast('구조를 붙여넣었습니다.');
+        return;
+      }
+
+      if (!trimmed) return;
+
+      // 2. External MDL MOLfile / SDF copied from ChemDraw, MarvinSketch, Ketcher, etc.
+      if (rawText.includes('V2000') || rawText.includes('V3000') || rawText.includes('M  END')) {
+        try {
+          const parsed = importMolOrSdf(rawText, getCanvasCenter());
+          if (parsed.atoms.length > 0) {
+            e.preventDefault();
+            const { graph: nextGraph, pastedAtomIds, pastedBondIds } = cloneSelection(
+              graph,
+              parsed.atoms,
+              parsed.bonds,
+              { x: 0, y: 0 }
+            );
+            commitGraph(nextGraph);
+            setSelectedAtomIds(pastedAtomIds);
+            setSelectedBondIds(pastedBondIds);
+            setActiveTool('select');
+            showToast('외부 구조(MOL)를 붙여넣었습니다.');
+            return;
+          }
+        } catch {
+          // Ignore malformed MOL text
+        }
+      }
+
+      // 3. External SMILES string copied from ChemDraw (Copy as SMILES), PubChem, RDKit, etc.
+      const firstLine = trimmed.split(/\r?\n/)[0]?.trim() ?? '';
+      const candidateSmiles = firstLine.split(/\s+/)[0] ?? '';
+      if (candidateSmiles.length >= 2 && candidateSmiles.length <= 500 && !trimmed.includes('\n')) {
+        try {
+          const parsed = smilesToGraph(candidateSmiles, undefined, getCanvasCenter());
+          if (parsed.atoms.length > 0) {
+            e.preventDefault();
+            const { graph: nextGraph, pastedAtomIds, pastedBondIds } = cloneSelection(
+              graph,
+              parsed.atoms,
+              parsed.bonds,
+              { x: 0, y: 0 }
+            );
+            commitGraph(nextGraph);
+            setSelectedAtomIds(pastedAtomIds);
+            setSelectedBondIds(pastedBondIds);
+            setActiveTool('select');
+            showToast('외부 구조(SMILES)를 붙여넣었습니다.');
+          }
+        } catch {
+          // Not a valid SMILES string; ignore
+        }
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, graph, selectedAtomIds, commitGraph, showToast]);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [
+    undo,
+    redo,
+    graph,
+    selectedAtomIds,
+    commitGraph,
+    showToast,
+    useCpkColors,
+    showStereoLabels,
+    properties.stereo,
+    getCanvasCenter,
+  ]);
 
   useEffect(() => {
     const validAtoms = new Set(graph.atoms.map((a) => a.id));
@@ -507,10 +654,17 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   const handleClean2D = () => {
     if (graph.atoms.length === 0) return;
     try {
-      const cleaned = clean2DLayout(graph, getCanvasCenter());
-      commitGraph(cleaned);
-      setTimeout(() => fitToView(cleaned), 10);
-      showToast('구조를 정리했습니다 (입체화학 유지).');
+      const hasPartialSelection =
+        selectedAtomIds.size >= 2 && selectedAtomIds.size < graph.atoms.length;
+      if (hasPartialSelection) {
+        const cleaned = cleanSelected2DLayout(graph, selectedAtomIds, getCanvasCenter());
+        commitGraph(cleaned);
+      } else {
+        const cleaned = clean2DLayout(graph, getCanvasCenter());
+        commitGraph(cleaned);
+        setTimeout(() => fitToView(cleaned), 10);
+      }
+      showToast('구조를 정리했습니다.');
     } catch {
       showToast('구조 정리에 실패했습니다. 구조를 확인해주세요.');
     }
@@ -610,10 +764,10 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
           <button
             type="button"
-            className="tool-chip"
+            className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
             onClick={handleClean2D}
             disabled={graph.atoms.length === 0}
-            title="입체화학을 유지하면서 2D 구조 좌표를 자동 정리"
+            title={hasRotatableSelection ? '선택 영역의 2D 구조 정리' : '전체 2D 구조 정리'}
           >
             <Sparkles size={14} />
             <span>구조 정리</span>

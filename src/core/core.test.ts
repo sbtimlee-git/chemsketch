@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   clean2DLayout,
+  cleanSelected2DLayout,
   computeFullProperties,
   computeMultiMoleculeProperties,
   graphToSmiles,
@@ -8,6 +9,7 @@ import {
   smilesToGraph,
 } from './chemEngine';
 import { computeBasicChemistry, expandSuperatoms, splitConnectedMolecules } from './chemistry';
+import { parseAtomFormulaInput } from './functionalGroups';
 import {
   computeOptimalSproutAngle,
   computeRingDragPreview,
@@ -18,6 +20,7 @@ import {
 import {
   addAnnotation,
   addOrUpdateBond,
+  applyAtomFormula,
   applyRingPreview,
   cloneSelection,
   cycleOrSetBond,
@@ -360,8 +363,10 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(l1.width).toBeGreaterThan(36);
 
     const prim = computeBondPrimitives(chain.bonds[0], chain.atoms[0], chain.atoms[1], l0, l1, new Map(), chain);
-    // Horizontal bond stops cleanly before the left edge of COOH (x < 60 - l1.width/2)
-    expect(prim.lines[0].x2).toBeLessThan(60 - l1.width / 2);
+    // C of —COOH is anchored at x = 60 (textAnchor='start'), so bond stops neatly just left of C
+    const boxLeft = 60 + l1.boxCenterOffsetX - l1.width / 2;
+    expect(l1.textAnchor).toBe('start');
+    expect(prim.lines[0].x2).toBeLessThan(boxLeft);
   });
 
   it('computes accurate IUPAC CIP (R)/(S) and (E)/(Z) stereochemical labels via OpenChemLib', () => {
@@ -663,5 +668,111 @@ describe('ChemSketch Core Chemistry Engine', () => {
     cur = eraseAlongSegment(cur, { x: maxX, y: maxY - 12 }, { x: minX, y: maxY - 12 }, benzProt).nextGraph;
     expect(cur.atoms).toHaveLength(0);
     expect(cur.bonds).toHaveLength(0);
+  });
+
+  it('cleans 2D coordinates for ONLY the selected region without moving unselected molecules', () => {
+    // Two disconnected molecules: distorted triangle on left + benzene on right
+    let multi: MoleculeGraph = {
+      atoms: [
+        { id: 't0', element: 'C', x: 100, y: 200, charge: 0 },
+        { id: 't1', element: 'C', x: 195, y: 205, charge: 0 },
+        { id: 't2', element: 'C', x: 130, y: 270, charge: 0 },
+      ],
+      bonds: [
+        { id: 'tb1', from: 't0', to: 't1', order: 1, stereo: 'none' },
+        { id: 'tb2', from: 't1', to: 't2', order: 1, stereo: 'none' },
+        { id: 'tb3', from: 't2', to: 't0', order: 1, stereo: 'none' },
+      ],
+    };
+    const benzStart = multi.atoms.length;
+    multi = applyRingPreview(multi, computeRingPlacement('benzene', { x: 480, y: 240 }, multi));
+    const benzBefore = multi.atoms.slice(benzStart).map((a) => ({ id: a.id, x: a.x, y: a.y }));
+
+    // Select ONLY the left distorted triangle and run cleanSelected2DLayout
+    const cleaned = cleanSelected2DLayout(multi, new Set(['t0', 't1', 't2']));
+
+    // Unselected benzene atoms MUST stay at their exact original coordinates
+    for (const prev of benzBefore) {
+      const after = cleaned.atoms.find((a) => a.id === prev.id)!;
+      expect(after.x).toBeCloseTo(prev.x, 5);
+      expect(after.y).toBeCloseTo(prev.y, 5);
+    }
+
+    // Selected triangle should now have uniform equilateral bond lengths (~46px)
+    const a0 = cleaned.atoms.find((a) => a.id === 't0')!;
+    const a1 = cleaned.atoms.find((a) => a.id === 't1')!;
+    const a2 = cleaned.atoms.find((a) => a.id === 't2')!;
+    const d01 = Math.hypot(a1.x - a0.x, a1.y - a0.y);
+    const d12 = Math.hypot(a2.x - a1.x, a2.y - a1.y);
+    const d20 = Math.hypot(a0.x - a2.x, a0.y - a2.y);
+    expect(d01).toBeCloseTo(d12, 1);
+    expect(d12).toBeCloseTo(d20, 1);
+  });
+
+  it('centers bonded atom on vertex (N in NH2/H2N, O in OMe/MeO) and recognizes typed chemical formulas', () => {
+    // 1. Horizontal chain: left(0,0) - center(46,0) - right(92,0)
+    const base: MoleculeGraph = {
+      atoms: [
+        { id: 'left', element: 'C', x: 0, y: 0, charge: 0 },
+        { id: 'mid', element: 'C', x: 46, y: 0, charge: 0 },
+        { id: 'right', element: 'C', x: 92, y: 0, charge: 0 },
+      ],
+      bonds: [
+        { id: 'b1', from: 'left', to: 'mid', order: 1, stereo: 'none' },
+        { id: 'b2', from: 'mid', to: 'right', order: 1, stereo: 'none' },
+      ],
+    };
+
+    // Type "OMe" on RIGHT atom (bond approaches from left) -> displays "OMe" with O centered on x=92 (textAnchor='start')
+    const rOme = applyAtomFormula(base, 'right', 'OMe');
+    expect(rOme.recognized).toBe(true);
+    const rightLbl = getAtomRenderLabel(rOme.graph.atoms[2], rOme.graph, true);
+    expect(rightLbl.text).toBe('OMe');
+    expect(rightLbl.textAnchor).toBe('start');
+    expect(rightLbl.textOffsetX).toBeLessThan(0); // Starts half an 'O' left of atom.x so 'O' is centered on atom.x!
+    expect(rightLbl.boxCenterOffsetX).toBeGreaterThan(0);
+
+    // Type "OMe" on LEFT atom (bond approaches from right) -> displays "MeO" with O centered on x=0 (textAnchor='end')
+    const lOme = applyAtomFormula(base, 'left', 'OMe');
+    expect(lOme.recognized).toBe(true);
+    const leftLbl = getAtomRenderLabel(lOme.graph.atoms[0], lOme.graph, true);
+    expect(leftLbl.text).toBe('MeO');
+    expect(leftLbl.textAnchor).toBe('end');
+    expect(leftLbl.textOffsetX).toBeGreaterThan(0); // Ends half an 'O' right of atom.x so 'O' is centered on atom.x!
+    expect(leftLbl.boxCenterOffsetX).toBeLessThan(0);
+
+    // Type "NH2" on RIGHT atom -> "NH₂" anchored on N (textAnchor='start'); on LEFT atom -> "H₂N" anchored on N (textAnchor='end')
+    const rNh2 = applyAtomFormula(base, 'right', 'NH2');
+    const rNh2Lbl = getAtomRenderLabel(rNh2.graph.atoms[2], rNh2.graph, true);
+    expect(rNh2Lbl.text).toBe('NH₂');
+    expect(rNh2Lbl.textAnchor).toBe('start');
+
+    const lNh2 = applyAtomFormula(base, 'left', 'NH2');
+    const lNh2Lbl = getAtomRenderLabel(lNh2.graph.atoms[0], lNh2.graph, true);
+    expect(lNh2Lbl.text).toBe('H₂N');
+    expect(lNh2Lbl.textAnchor).toBe('end');
+
+    // Formula parser recognizes common organic groups, charges, and rejects non-chemical prose
+    expect(parseAtomFormulaInput('MeO')).toEqual({ kind: 'group', groupId: 'OMe' });
+    expect(parseAtomFormulaInput('Et')).toEqual({ kind: 'group', groupId: 'Et' });
+    expect(parseAtomFormulaInput('O-')).toEqual({ kind: 'element', element: 'O', charge: -1, showLabel: undefined });
+    expect(parseAtomFormulaInput('NH3+')).toEqual({ kind: 'element', element: 'N', charge: 1, showLabel: undefined });
+    expect(parseAtomFormulaInput('85% yield')).toBeNull();
+
+    // Formula + MW of Anisole created by typing "OMe" on a benzene substituent = C7H8O (108.14)
+    let anisole: MoleculeGraph = { atoms: [], bonds: [] };
+    anisole = applyRingPreview(anisole, computeRingPlacement('benzene', { x: 200, y: 200 }, anisole));
+    const v0 = anisole.atoms[0];
+    anisole = addOrUpdateBond(
+      anisole,
+      { atomId: v0.id, point: { x: v0.x, y: v0.y } },
+      { point: { x: v0.x + 46, y: v0.y } },
+      1
+    );
+    const tip = anisole.atoms[anisole.atoms.length - 1];
+    anisole = applyAtomFormula(anisole, tip.id, 'OMe').graph;
+    const props = computeBasicChemistry(anisole);
+    expect(props.formula).toBe('C₇H₈O');
+    expect(props.molecularWeight).toBeCloseTo(108.14, 1);
   });
 });

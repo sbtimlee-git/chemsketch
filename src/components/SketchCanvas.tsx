@@ -26,6 +26,7 @@ import {
   addIsolatedAtom,
   addOrUpdateBond,
   adjustAtomCharge,
+  applyAtomFormula,
   applyChainPoints,
   applyRingPreview,
   cycleOrSetBond,
@@ -43,6 +44,7 @@ import {
   translateAtoms,
   updateAnnotation,
 } from '../core/graphOps';
+import { FUNCTIONAL_GROUPS } from '../core/functionalGroups';
 import { computeBondPrimitives, getAtomRenderLabel, RenderAtomLabel } from '../core/svgExport';
 import {
   BondOrder,
@@ -160,11 +162,13 @@ interface PanDragState {
 }
 
 interface AnnotationEditorState {
-  mode: 'new-text' | 'edit-text' | 'edit-arrow';
+  mode: 'new-text' | 'edit-text' | 'edit-arrow' | 'atom-formula';
   annId?: string;
+  atomId?: string;
   worldPos: Point;
   text: string;
   textBelow: string;
+  error?: string;
 }
 
 const KEY_TO_ELEMENT: Record<string, string> = {
@@ -519,12 +523,28 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     }
 
     if (activeTool === 'text') {
-      setAnnEditor({
-        mode: 'new-text',
-        worldPos: worldPt,
-        text: '',
-        textBelow: '',
-      });
+      const nearAtom = hitAtom ?? findNearestAtom(worldPt, displayGraph.atoms, ATOM_HIT_RADIUS + 4);
+      if (nearAtom) {
+        const prefill = nearAtom.superatom
+          ? FUNCTIONAL_GROUPS[nearAtom.superatom]?.id ?? nearAtom.superatom
+          : nearAtom.element !== 'C' || nearAtom.showLabel
+          ? nearAtom.element
+          : '';
+        setAnnEditor({
+          mode: 'atom-formula',
+          atomId: nearAtom.id,
+          worldPos: { x: nearAtom.x, y: nearAtom.y },
+          text: prefill,
+          textBelow: '',
+        });
+      } else {
+        setAnnEditor({
+          mode: 'new-text',
+          worldPos: worldPt,
+          text: '',
+          textBelow: '',
+        });
+      }
       return;
     }
 
@@ -1105,8 +1125,23 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const handleDoubleClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const worldPt = clientToWorld(e.clientX, e.clientY);
     const hitAtom = findNearestAtom(worldPt, displayGraph.atoms, ATOM_HIT_RADIUS);
-    if (hitAtom?.superatom) {
-      onCommitGraph(expandSingleSuperatom(displayGraph, hitAtom.id));
+    if (hitAtom) {
+      if (hitAtom.superatom && activeTool !== 'text') {
+        onCommitGraph(expandSingleSuperatom(displayGraph, hitAtom.id));
+        return;
+      }
+      const prefill = hitAtom.superatom
+        ? FUNCTIONAL_GROUPS[hitAtom.superatom]?.id ?? hitAtom.superatom
+        : hitAtom.element !== 'C' || hitAtom.showLabel
+        ? hitAtom.element
+        : '';
+      setAnnEditor({
+        mode: 'atom-formula',
+        atomId: hitAtom.id,
+        worldPos: { x: hitAtom.x, y: hitAtom.y },
+        text: prefill,
+        textBelow: '',
+      });
       return;
     }
     const hitAnn = findNearestAnnotation(worldPt, displayGraph.annotations);
@@ -1149,6 +1184,37 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const handleAnnEditorSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!annEditor) return;
+    if (annEditor.mode === 'atom-formula' && annEditor.atomId) {
+      const trimmed = annEditor.text.trim();
+      if (!trimmed) {
+        // Clearing text reverts atom back to skeletal Carbon
+        onCommitGraph({
+          ...displayGraph,
+          atoms: displayGraph.atoms.map((a) =>
+            a.id === annEditor.atomId
+              ? { ...a, element: 'C', superatom: undefined, charge: 0, showLabel: false }
+              : a
+          ),
+        });
+        setAnnEditor(null);
+        return;
+      }
+      const { graph: nextGraph, recognized } = applyAtomFormula(
+        displayGraph,
+        annEditor.atomId,
+        trimmed
+      );
+      if (recognized) {
+        onCommitGraph(nextGraph);
+        setAnnEditor(null);
+      } else {
+        setAnnEditor({
+          ...annEditor,
+          error: '인식되지 않는 화학식입니다 (예: OMe, NH2, COOH, Cl, Et, Ph)',
+        });
+      }
+      return;
+    }
     if (annEditor.mode === 'new-text') {
       const trimmed = annEditor.text.trim();
       if (trimmed) {
@@ -1403,12 +1469,13 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             const haloColor = activeTool === 'erase' ? '#ef4444' : '#2563eb';
             const pillW = lbl.width + 6;
             const pillH = lbl.height + 4;
+            const boxCx = atom.x + lbl.boxCenterOffsetX;
 
             return (
               <g key={atom.id}>
                 {lbl.visible && (
                   <rect
-                    x={atom.x - lbl.width / 2}
+                    x={boxCx - lbl.width / 2}
                     y={atom.y - lbl.height / 2}
                     width={lbl.width}
                     height={lbl.height}
@@ -1420,7 +1487,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                 {hasWarning &&
                   (lbl.visible ? (
                     <rect
-                      x={atom.x - pillW / 2}
+                      x={boxCx - pillW / 2}
                       y={atom.y - pillH / 2}
                       width={pillW}
                       height={pillH}
@@ -1445,7 +1512,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                 {(isHovered || isSelected) &&
                   (lbl.visible ? (
                     <rect
-                      x={atom.x - pillW / 2}
+                      x={boxCx - pillW / 2}
                       y={atom.y - pillH / 2}
                       width={pillW}
                       height={pillH}
@@ -1469,9 +1536,9 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
                 {lbl.visible && (
                   <text
-                    x={atom.x}
+                    x={atom.x + lbl.textOffsetX}
                     y={atom.y + 5}
-                    textAnchor="middle"
+                    textAnchor={lbl.textAnchor}
                     fontFamily="Inter, system-ui, -apple-system, sans-serif"
                     fontSize="14.5"
                     fontWeight="650"
@@ -1828,7 +1895,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         </g>
       </svg>
 
-      {/* Inline Popover Editor for Text Notes & Reaction Arrow Conditions */}
+      {/* Inline Popover Editor for Atom Formulas, Text Notes & Reaction Arrow Conditions */}
       {annEditor && (
         <form
           className="inline-ann-editor"
@@ -1839,16 +1906,29 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           onSubmit={handleAnnEditorSubmit}
         >
           <div className="inline-ann-title">
-            {annEditor.mode === 'edit-arrow' ? '반응 조건 편집 (화살표 위/아래)' : '텍스트 주석 입력'}
+            {annEditor.mode === 'atom-formula'
+              ? '화학식 / 작용기 입력'
+              : annEditor.mode === 'edit-arrow'
+              ? '반응 조건 편집 (화살표 위/아래)'
+              : '텍스트 주석 입력'}
           </div>
           <input
             type="text"
             className="text-input"
-            placeholder={annEditor.mode === 'edit-arrow' ? '위쪽 조건 (예: Pd/C, H₂)' : '텍스트 입력 (예: 85% yield)'}
+            placeholder={
+              annEditor.mode === 'atom-formula'
+                ? '예: OMe, NH2, COOH, Cl, Et, Ph'
+                : annEditor.mode === 'edit-arrow'
+                ? '위쪽 조건 (예: Pd/C, H₂)'
+                : '텍스트 입력 (예: 85% yield)'
+            }
             value={annEditor.text}
-            onChange={(e) => setAnnEditor({ ...annEditor, text: e.target.value })}
+            onChange={(e) => setAnnEditor({ ...annEditor, text: e.target.value, error: undefined })}
             autoFocus
           />
+          {annEditor.error && (
+            <div style={{ fontSize: 10.5, color: '#dc2626', lineHeight: 1.35 }}>{annEditor.error}</div>
+          )}
           {annEditor.mode === 'edit-arrow' && (
             <input
               type="text"
@@ -1859,6 +1939,26 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             />
           )}
           <div className="inline-ann-actions">
+            {annEditor.mode === 'atom-formula' && annEditor.error && annEditor.text.trim() && (
+              <button
+                type="button"
+                className="mini-btn"
+                onClick={() => {
+                  onCommitGraph(
+                    addAnnotation(displayGraph, {
+                      id: nextId('n'),
+                      type: 'text',
+                      x: annEditor.worldPos.x,
+                      y: annEditor.worldPos.y - 18,
+                      text: annEditor.text.trim(),
+                    })
+                  );
+                  setAnnEditor(null);
+                }}
+              >
+                주석으로 추가
+              </button>
+            )}
             <button type="button" className="mini-btn" onClick={() => setAnnEditor(null)}>
               취소
             </button>
