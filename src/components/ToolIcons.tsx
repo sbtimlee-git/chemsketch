@@ -1,0 +1,112 @@
+import React from 'react';
+import { RingTemplateId } from '../core/types';
+
+export const BondSingleIcon: React.FC = () => (
+  <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+    <line x1="4" y1="15" x2="16" y2="5" />
+  </svg>
+);
+
+export const BondDoubleIcon: React.FC = () => (
+  <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+    <line x1="3.5" y1="13" x2="14.5" y2="4" />
+    <line x1="5.5" y1="16" x2="16.5" y2="7" />
+  </svg>
+);
+
+export const BondTripleIcon: React.FC = () => (
+  <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+    <line x1="2.5" y1="11.5" x2="13.5" y2="2.5" />
+    <line x1="4.5" y1="14.5" x2="15.5" y2="5.5" />
+    <line x1="6.5" y1="17.5" x2="17.5" y2="8.5" />
+  </svg>
+);
+
+export const BondWedgeIcon: React.FC = () => (
+  <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor">
+    <polygon points="3.5,14.5 14.5,3 17.5,6.5" />
+  </svg>
+);
+
+export const BondDashIcon: React.FC = () => (
+  <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+    <line x1="4.5" y1="14.5" x2="5.8" y2="15.8" />
+    <line x1="6.8" y1="11.8" x2="8.8" y2="13.8" />
+    <line x1="9.2" y1="9" x2="11.8" y2="11.6" />
+    <line x1="11.6" y1="6.2" x2="14.8" y2="9.4" />
+    <line x1="14" y1="3.4" x2="17.8" y2="7.2" />
+  </svg>
+);
+
+export const ChainIcon: React.FC = () => (
+  <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="2,13 6,7 10,13 14,7 18,13" />
+  </svg>
+);
+
+export const RingIcon: React.FC<{ id: RingTemplateId }> = ({ id }) => {
+  switch (id) {
+    case 'cyclopropane':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+          <polygon points="10,3.5 16.5,15.5 3.5,15.5" />
+        </svg>
+      );
+    case 'cyclobutane':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+          <rect x="4" y="4" width="12" height="12" />
+        </svg>
+      );
+    case 'cyclopentane':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+          <polygon points="10,2.8 17,8 14.3,16.2 5.7,16.2 3,8" />
+        </svg>
+      );
+    case 'cyclohexane':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+          <polygon points="10,2.5 16.5,6.2 16.5,13.8 10,17.5 3.5,13.8 3.5,6.2" />
+        </svg>
+      );
+    case 'benzene':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+          <polygon points="10,2.5 16.5,6.2 16.5,13.8 10,17.5 3.5,13.8 3.5,6.2" />
+          <circle cx="10" cy="10" r="4.1" strokeWidth="1.35" />
+        </svg>
+      );
+    case 'pyridine':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+          <polyline points="12.5,3.8 16.5,6.2 16.5,13.8 10,17.5 3.5,13.8 3.5,6.2 7.5,3.8" />
+          <circle cx="10" cy="10.2" r="3.6" strokeWidth="1.2" />
+          <text x="10" y="6.2" textAnchor="middle" fontSize="6.5" fontWeight="700" fill="currentColor" stroke="none">
+            N
+          </text>
+        </svg>
+      );
+    case 'cycloheptane':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+          <polygon points="10,2.5 15.8,5.3 17.3,11.6 13.2,16.8 6.8,16.8 2.7,11.6 4.2,5.3" />
+        </svg>
+      );
+    case 'cyclooctane':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+          <polygon points="7.2,2.8 12.8,2.8 17.2,7.2 17.2,12.8 12.8,17.2 7.2,17.2 2.8,12.8 2.8,7.2" />
+        </svg>
+      );
+    case 'naphthalene':
+      return (
+        <svg width="18" height="18" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+          <polygon points="6.5,4.2 11,6.8 11,13.2 6.5,15.8 2,13.2 2,6.8" />
+          <polygon points="15.5,4.2 20,6.8 20,13.2 15.5,15.8 11,13.2 11,6.8" />
+          <circle cx="6.5" cy="10" r="2.5" strokeWidth="1.15" />
+          <circle cx="15.5" cy="10" r="2.5" strokeWidth="1.15" />
+        </svg>
+      );
+  }
+};

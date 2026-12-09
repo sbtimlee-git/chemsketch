@@ -1,0 +1,249 @@
+import { expandSuperatoms } from './chemistry';
+import { findNearestAtom, RingPreview, SNAP_MERGE_RADIUS } from './geometry';
+import { Atom, Bond, BondOrder, BondStereo, MoleculeGraph, Point } from './types';
+
+let idSeq = 1;
+export function nextId(prefix: 'a' | 'b'): string {
+  return `${prefix}_${Date.now().toString(36)}_${idSeq++}`;
+}
+
+export function findBondBetween(graph: MoleculeGraph, a1: string, a2: string): Bond | undefined {
+  return graph.bonds.find(
+    (b) => (b.from === a1 && b.to === a2) || (b.from === a2 && b.to === a1)
+  );
+}
+
+export function addOrUpdateBond(
+  graph: MoleculeGraph,
+  fromPosOrId: { atomId?: string; point: Point },
+  toPosOrId: { atomId?: string; point: Point },
+  order: BondOrder = 1,
+  stereo: BondStereo = 'none'
+): MoleculeGraph {
+  const atoms = [...graph.atoms];
+  const bonds = [...graph.bonds];
+
+  let fromId = fromPosOrId.atomId;
+  if (!fromId) {
+    const existing = findNearestAtom(fromPosOrId.point, atoms, SNAP_MERGE_RADIUS);
+    if (existing) {
+      fromId = existing.id;
+    } else {
+      fromId = nextId('a');
+      atoms.push({ id: fromId, element: 'C', x: fromPosOrId.point.x, y: fromPosOrId.point.y, charge: 0 });
+    }
+  }
+
+  let toId = toPosOrId.atomId;
+  if (!toId) {
+    const existing = findNearestAtom(toPosOrId.point, atoms, SNAP_MERGE_RADIUS, new Set([fromId]));
+    if (existing) {
+      toId = existing.id;
+    } else {
+      toId = nextId('a');
+      atoms.push({ id: toId, element: 'C', x: toPosOrId.point.x, y: toPosOrId.point.y, charge: 0 });
+    }
+  }
+
+  if (fromId === toId) return graph;
+
+  const existingBondIdx = bonds.findIndex(
+    (b) => (b.from === fromId && b.to === toId) || (b.from === toId && b.to === fromId)
+  );
+  if (existingBondIdx >= 0) {
+    const prev = bonds[existingBondIdx];
+    bonds[existingBondIdx] = { ...prev, order, stereo };
+  } else {
+    bonds.push({ id: nextId('b'), from: fromId, to: toId, order, stereo });
+  }
+
+  return { ...graph, atoms, bonds };
+}
+
+export function cycleOrSetBond(
+  graph: MoleculeGraph,
+  bondId: string,
+  toolMode: 'cycle' | 'double' | 'triple' | 'wedge' | 'dash'
+): MoleculeGraph {
+  const bonds = graph.bonds.map((b) => {
+    if (b.id !== bondId) return b;
+    if (toolMode === 'cycle') {
+      const nextOrder: BondOrder = b.order === 1 ? 2 : b.order === 2 ? 3 : 1;
+      return { ...b, order: nextOrder, stereo: 'none' as BondStereo };
+    }
+    if (toolMode === 'double') {
+      return { ...b, order: (b.order === 2 ? 1 : 2) as BondOrder, stereo: 'none' as BondStereo };
+    }
+    if (toolMode === 'triple') {
+      return { ...b, order: (b.order === 3 ? 1 : 3) as BondOrder, stereo: 'none' as BondStereo };
+    }
+    if (toolMode === 'wedge' || toolMode === 'dash') {
+      if (b.stereo === toolMode) {
+        // Flip wedge/dash direction on second click!
+        return { ...b, from: b.to, to: b.from, order: 1 as BondOrder, stereo: toolMode };
+      }
+      return { ...b, order: 1 as BondOrder, stereo: toolMode };
+    }
+    return b;
+  });
+  return { ...graph, bonds };
+}
+
+export function applyRingPreview(graph: MoleculeGraph, preview: RingPreview): MoleculeGraph {
+  const atoms = [...graph.atoms];
+  const bonds = [...graph.bonds];
+  const vertexAtomIds: string[] = [];
+
+  for (const v of preview.vertices) {
+    if (v.mergedAtomId) {
+      vertexAtomIds.push(v.mergedAtomId);
+    } else {
+      const id = nextId('a');
+      atoms.push({ id, element: v.element, x: v.x, y: v.y, charge: 0 });
+      vertexAtomIds.push(id);
+    }
+  }
+
+  for (const edge of preview.edges) {
+    const a1 = vertexAtomIds[edge.from];
+    const a2 = vertexAtomIds[edge.to];
+    if (!a1 || !a2 || a1 === a2) continue;
+    const exists = bonds.some(
+      (b) => (b.from === a1 && b.to === a2) || (b.from === a2 && b.to === a1)
+    );
+    if (!exists) {
+      bonds.push({ id: nextId('b'), from: a1, to: a2, order: edge.order, stereo: 'none' });
+    }
+  }
+
+  return { ...graph, atoms, bonds };
+}
+
+export function applyChainPoints(
+  graph: MoleculeGraph,
+  points: Point[],
+  startAtomId?: string
+): MoleculeGraph {
+  if (points.length < 2) return graph;
+  let current = graph;
+  let prevAtomId = startAtomId;
+
+  for (let i = 1; i < points.length; i++) {
+    const fromArg = i === 1 && prevAtomId ? { atomId: prevAtomId, point: points[0] } : { atomId: prevAtomId, point: points[i - 1] };
+    const snapTarget = findNearestAtom(points[i], current.atoms, SNAP_MERGE_RADIUS, prevAtomId ? new Set([prevAtomId]) : undefined);
+    const toArg = snapTarget ? { atomId: snapTarget.id, point: points[i] } : { point: points[i] };
+
+    const nextGraph = addOrUpdateBond(current, fromArg, toArg, 1, 'none');
+    // Find the atom id at points[i]
+    const addedTarget =
+      snapTarget ??
+      nextGraph.atoms[nextGraph.atoms.length - 1];
+    prevAtomId = addedTarget?.id;
+    current = nextGraph;
+  }
+
+  return current;
+}
+
+export function setAtomElement(graph: MoleculeGraph, atomId: string, element: string): MoleculeGraph {
+  return {
+    ...graph,
+    atoms: graph.atoms.map((a) =>
+      a.id === atomId ? { ...a, element, superatom: undefined } : a
+    ),
+  };
+}
+
+export function setAtomSuperatom(graph: MoleculeGraph, atomId: string, groupId: string): MoleculeGraph {
+  return {
+    ...graph,
+    atoms: graph.atoms.map((a) =>
+      a.id === atomId ? { ...a, element: 'C', superatom: groupId, charge: 0 } : a
+    ),
+  };
+}
+
+export function addIsolatedAtom(
+  graph: MoleculeGraph,
+  point: Point,
+  element: string,
+  superatom?: string
+): MoleculeGraph {
+  const atom: Atom = {
+    id: nextId('a'),
+    element,
+    x: point.x,
+    y: point.y,
+    charge: 0,
+    superatom,
+  };
+  return { ...graph, atoms: [...graph.atoms, atom] };
+}
+
+export function adjustAtomCharge(graph: MoleculeGraph, atomId: string, delta: 1 | -1): MoleculeGraph {
+  return {
+    ...graph,
+    atoms: graph.atoms.map((a) => {
+      if (a.id !== atomId) return a;
+      const nextCharge = Math.max(-3, Math.min(3, a.charge + delta));
+      return { ...a, charge: nextCharge };
+    }),
+  };
+}
+
+export function deleteAtomsAndBonds(
+  graph: MoleculeGraph,
+  atomIds: Set<string>,
+  bondIds: Set<string>
+): MoleculeGraph {
+  const remainingAtoms = graph.atoms.filter((a) => !atomIds.has(a.id));
+  const remainingAtomSet = new Set(remainingAtoms.map((a) => a.id));
+  const remainingBonds = graph.bonds.filter(
+    (b) => !bondIds.has(b.id) && remainingAtomSet.has(b.from) && remainingAtomSet.has(b.to)
+  );
+
+  // Clean up orphaned isolated carbon atoms only if a bond was directly deleted?
+  // Keep user-created isolated atoms intact when deleting a bond, matching ChemDraw behavior.
+  return {
+    ...graph,
+    atoms: remainingAtoms,
+    bonds: remainingBonds,
+  };
+}
+
+export function translateAtoms(
+  graph: MoleculeGraph,
+  atomIds: Set<string>,
+  dx: number,
+  dy: number
+): MoleculeGraph {
+  if (atomIds.size === 0 || (dx === 0 && dy === 0)) return graph;
+  return {
+    ...graph,
+    atoms: graph.atoms.map((a) =>
+      atomIds.has(a.id) ? { ...a, x: a.x + dx, y: a.y + dy } : a
+    ),
+  };
+}
+
+export function expandSingleSuperatom(graph: MoleculeGraph, atomId: string): MoleculeGraph {
+  const target = graph.atoms.find((a) => a.id === atomId);
+  if (!target?.superatom) return graph;
+  // Temporarily hide other superatoms so only target expands
+  const saved = new Map<string, string>();
+  const masked: MoleculeGraph = {
+    ...graph,
+    atoms: graph.atoms.map((a) => {
+      if (a.id !== atomId && a.superatom) {
+        saved.set(a.id, a.superatom);
+        return { ...a, superatom: undefined };
+      }
+      return a;
+    }),
+  };
+  const expanded = expandSuperatoms(masked);
+  return {
+    ...expanded,
+    atoms: expanded.atoms.map((a) => (saved.has(a.id) ? { ...a, superatom: saved.get(a.id) } : a)),
+  };
+}
