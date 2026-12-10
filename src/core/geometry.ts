@@ -354,7 +354,7 @@ function buildRawBicyclic(
 ): {
   rawVerts: Array<{ x: number; y: number; el: string }>;
   edges: Array<{ from: number; to: number; order: BondOrder }>;
-  naturalAxis: number;
+  attachRingAxis: number;
 } {
   const r = bondLength;
   const dx = Math.cos(Math.PI / 6) * r;
@@ -415,17 +415,19 @@ function buildRawBicyclic(
     ];
   }
 
-  let lcx = 0;
-  let lcy = 0;
-  for (const rv of rawVerts) {
-    lcx += rv.x;
-    lcy += rv.y;
+  // Compute axis from v0 to the centroid of the DIRECTLY ATTACHED ring (v0..v5),
+  // so attaching a bicyclic scaffold aligns its attached ring's centroid onto the bond/sprout ray!
+  let r1cx = 0;
+  let r1cy = 0;
+  for (let i = 0; i < 6; i++) {
+    r1cx += rawVerts[i].x;
+    r1cy += rawVerts[i].y;
   }
-  lcx /= rawVerts.length;
-  lcy /= rawVerts.length;
-  const naturalAxis = Math.atan2(lcy, lcx);
+  r1cx /= 6;
+  r1cy /= 6;
+  const attachRingAxis = Math.atan2(r1cy, r1cx);
 
-  return { rawVerts, edges, naturalAxis };
+  return { rawVerts, edges, attachRingAxis };
 }
 
 /**
@@ -439,7 +441,7 @@ function buildRawBicyclic(
 function getDefaultFreeOutwardAngle(templateId: RingTemplateId): number {
   const spec = RING_TEMPLATES[templateId].spec;
   if (spec.bicyclic) {
-    return buildRawBicyclic(spec.bicyclic, BOND_LENGTH).naturalAxis;
+    return buildRawBicyclic(spec.bicyclic, BOND_LENGTH).attachRingAxis;
   }
   if (spec.sides === 4) {
     return Math.PI / 4; // v0 at -135° (top-left) -> flat horizontal/vertical square!
@@ -451,8 +453,44 @@ function getDefaultFreeOutwardAngle(templateId: RingTemplateId): number {
 }
 
 /**
+ * Compute the default outward direction from `atomId` to the centroid of the directly attached ring:
+ * - Degree 0 (isolated atom): upright default orientation for `templateId`
+ * - Degree 1 (single bond tip): straight continuation along the incoming bond ray
+ * - Degree >= 2 (chain vertex): exact direction a new single bond would sprout from this vertex
+ */
+export function computeRingAttachmentOutwardAngle(
+  atomId: string,
+  templateId: RingTemplateId,
+  graph: MoleculeGraph
+): number {
+  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
+  const origin = atomMap.get(atomId);
+  if (!origin) return getDefaultFreeOutwardAngle(templateId);
+
+  const neighbors: Atom[] = [];
+  for (const b of graph.bonds) {
+    if (b.from === atomId || b.to === atomId) {
+      const other = atomMap.get(b.from === atomId ? b.to : b.from);
+      if (other) neighbors.push(other);
+    }
+  }
+
+  if (neighbors.length === 0) {
+    return getDefaultFreeOutwardAngle(templateId);
+  }
+
+  if (neighbors.length === 1) {
+    // Straight continuation ray extending the single bond: neighbor -> origin -> ring centroid
+    return normalizeAngle(Math.atan2(origin.y - neighbors[0].y, origin.x - neighbors[0].x));
+  }
+
+  // Degree >= 2 (middle of a chain / junction): direction of a virtual single bond sprouted here
+  return computeOptimalSproutAngle(atomId, graph, 1);
+}
+
+/**
  * Build a bicyclic scaffold (naphthalene / quinoline / indole) of EXACT fixed `bondLength`
- * with vertex 0 pinned at `anchorPoint`, extending outward along `outwardAngleRad`.
+ * with vertex 0 pinned at `anchorPoint`, aligning the directly attached ring's centroid along `outwardAngleRad`.
  */
 function buildBicyclicFromVertex0(
   kind: 'naphthalene' | 'quinoline' | 'indole',
@@ -462,8 +500,8 @@ function buildBicyclicFromVertex0(
   pinnedAtomId?: string,
   bondLength = BOND_LENGTH
 ): RingPreview {
-  const { rawVerts, edges, naturalAxis } = buildRawBicyclic(kind, bondLength);
-  const rot = outwardAngleRad - naturalAxis;
+  const { rawVerts, edges, attachRingAxis } = buildRawBicyclic(kind, bondLength);
+  const rot = outwardAngleRad - attachRingAxis;
   const cosR = Math.cos(rot);
   const sinR = Math.sin(rot);
 
@@ -569,11 +607,11 @@ export function computeRingPlacement(
 
   if (spec.bicyclic) {
     if (hoveredAtom) {
-      const sproutAngle = computeOptimalSproutAngle(hoveredAtom.id, graph);
+      const attachOutward = computeRingAttachmentOutwardAngle(hoveredAtom.id, templateId, graph);
       return buildBicyclicFromVertex0(
         spec.bicyclic,
         { x: hoveredAtom.x, y: hoveredAtom.y },
-        sproutAngle,
+        attachOutward,
         graph,
         hoveredAtom.id,
         BOND_LENGTH
@@ -627,11 +665,11 @@ export function computeRingPlacement(
   }
 
   if (hoveredAtom) {
-    const sproutAngle = computeOptimalSproutAngle(hoveredAtom.id, graph);
+    const attachOutward = computeRingAttachmentOutwardAngle(hoveredAtom.id, templateId, graph);
     const pts = buildPolygonFromVertex0(
       { x: hoveredAtom.x, y: hoveredAtom.y },
       spec.sides,
-      sproutAngle,
+      attachOutward,
       BOND_LENGTH
     );
     return buildRingVerticesAndEdges(templateId, pts, graph, {
@@ -672,12 +710,12 @@ export function createRingDragAnchor(
   const basePreview = computeRingPlacement(templateId, cursor, graph);
 
   if (hoveredAtom) {
-    const sproutAngle = computeOptimalSproutAngle(hoveredAtom.id, graph);
+    const attachOutward = computeRingAttachmentOutwardAngle(hoveredAtom.id, templateId, graph);
     return {
       mode: 'atom',
       point: { x: hoveredAtom.x, y: hoveredAtom.y },
       atomId: hoveredAtom.id,
-      baseOutwardAngle: sproutAngle,
+      baseOutwardAngle: attachOutward,
       basePreview,
     };
   }
@@ -698,12 +736,12 @@ export function createRingDragAnchor(
   // If a vertex of the free preview snapped onto an existing atom, lock THAT atom as the fixed junction!
   const snappedVert = basePreview.vertices.find((v) => v.mergedAtomId);
   if (snappedVert?.mergedAtomId) {
-    const sproutAngle = computeOptimalSproutAngle(snappedVert.mergedAtomId, graph);
+    const attachOutward = computeRingAttachmentOutwardAngle(snappedVert.mergedAtomId, templateId, graph);
     return {
       mode: 'atom',
       point: { x: snappedVert.x, y: snappedVert.y },
       atomId: snappedVert.mergedAtomId,
-      baseOutwardAngle: sproutAngle,
+      baseOutwardAngle: attachOutward,
       basePreview: computeRingPlacement(templateId, { x: snappedVert.x, y: snappedVert.y }, graph),
     };
   }

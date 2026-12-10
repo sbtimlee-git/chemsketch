@@ -838,4 +838,57 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(parsed.bonds[1].order).toBe(2);
     expect(computeBasicChemistry(parsed).formula).toBe('C₂H₄O');
   });
+
+  it('aligns attached ring/scaffold centroid along single-bond continuation ray and chain virtual sprout ray', () => {
+    // 1. Single bond pointing right (0°): c0(100,200) -> c1(146,200)
+    const singleBond: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 100, y: 200, charge: 0 },
+        { id: 'c1', element: 'C', x: 146, y: 200, charge: 0 },
+      ],
+      bonds: [{ id: 'b1', from: 'c0', to: 'c1', order: 1, stereo: 'none' }],
+    };
+
+    // Attach Benzene to c1 -> centroid MUST sit directly on the horizontal extension ray y=200, x > 146!
+    const benzOnBond = computeRingPlacement('benzene', { x: 146, y: 200 }, singleBond);
+    const benzCx = benzOnBond.vertices.reduce((s, v) => s + v.x, 0) / 6;
+    const benzCy = benzOnBond.vertices.reduce((s, v) => s + v.y, 0) / 6;
+    expect(benzCx).toBeGreaterThan(146);
+    expect(benzCy).toBeCloseTo(200, 4);
+
+    // Attach Indole (bicyclic scaffold) to c1 -> centroid of DIRECTLY ATTACHED 6-ring (v0..v5) sits on y=200, x > 146!
+    const indOnBond = computeRingPlacement('indole', { x: 146, y: 200 }, singleBond);
+    const indR1Cx = indOnBond.vertices.slice(0, 6).reduce((s, v) => s + v.x, 0) / 6;
+    const indR1Cy = indOnBond.vertices.slice(0, 6).reduce((s, v) => s + v.y, 0) / 6;
+    expect(indR1Cx).toBeGreaterThan(146);
+    expect(indR1Cy).toBeCloseTo(200, 4);
+
+    // 2. Carbon chain vertex c1 (120° inverted V): c0(100,223) - c1(140,200) - c2(180,223)
+    //    Virtual single bond from c1 points straight UP (x=140, y < 200).
+    const chainVertex: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 100, y: 223, charge: 0 },
+        { id: 'c1', element: 'C', x: 140, y: 200, charge: 0 },
+        { id: 'c2', element: 'C', x: 180, y: 223, charge: 0 },
+      ],
+      bonds: [
+        { id: 'b1', from: 'c0', to: 'c1', order: 1, stereo: 'none' },
+        { id: 'b2', from: 'c1', to: 'c2', order: 1, stereo: 'none' },
+      ],
+    };
+
+    // Attach Cyclopentane to c1 -> centroid MUST sit directly on vertical upward ray x=140, y < 200!
+    const pentOnChain = computeRingPlacement('cyclopentane', { x: 140, y: 200 }, chainVertex);
+    const pentCx = pentOnChain.vertices.reduce((s, v) => s + v.x, 0) / 5;
+    const pentCy = pentOnChain.vertices.reduce((s, v) => s + v.y, 0) / 5;
+    expect(pentCx).toBeCloseTo(140, 4);
+    expect(pentCy).toBeLessThan(200);
+
+    // Attach Quinoline to c1 -> centroid of DIRECTLY ATTACHED 6-ring (v0..v5) sits directly on x=140, y < 200!
+    const quinOnChain = computeRingPlacement('quinoline', { x: 140, y: 200 }, chainVertex);
+    const quinR1Cx = quinOnChain.vertices.slice(0, 6).reduce((s, v) => s + v.x, 0) / 6;
+    const quinR1Cy = quinOnChain.vertices.slice(0, 6).reduce((s, v) => s + v.y, 0) / 6;
+    expect(quinR1Cx).toBeCloseTo(140, 4);
+    expect(quinR1Cy).toBeLessThan(200);
+  });
 });
