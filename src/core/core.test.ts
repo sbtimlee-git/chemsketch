@@ -15,6 +15,7 @@ import { ELEMENTS, PERIODIC_TABLE_ELEMENTS } from './elements';
 import { parseAtomFormulaInput } from './functionalGroups';
 import {
   computeOptimalSproutAngle,
+  computeQuadraticBezierBounds,
   computeRingDragPreview,
   computeRingPlacement,
   createRingDragAnchor,
@@ -38,6 +39,7 @@ import {
   eraseAlongSegment,
   eraseAtomSmart,
   flipAtoms,
+  flipSelection,
   mergeSelectionToggle,
   rotateAtoms,
   scaleSelection,
@@ -1446,5 +1448,76 @@ describe('ChemSketch Core Chemistry Engine', () => {
     // Korean placeholder width estimation is wide enough so full placeholder never truncates
     const koBounds = estimateMultilineTextBounds('텍스트 입력 (예: 85% yield)');
     expect(koBounds.width).toBeGreaterThan(180);
+  });
+
+  it('supports free 2D curved arrow bending in any direction (curveOffset + curveShift) across render, hit-test, bounds, scale, flip, and SVG export', () => {
+    // Horizontal arrow from (100, 200) to (220, 200): midpoint = (160, 200)
+    // Suppose user drags curvature handle freely diagonally to (230, 140) (past x2 & upward!):
+    // vx = +70, vy = -60 -> curveOffset = +120, curveShift = +140
+    const ad = computeArrowRenderData(100, 200, 220, 200, 'curved-half', 120, 140);
+    // Curve midpoint Q(0.5) MUST match the exact dragged 2D target (230, 140)!
+    expect(ad.labelX).toBeCloseTo(230, 4);
+    expect(ad.labelY).toBeCloseTo(140, 4);
+    expect(ad.shaftPath).not.toContain('NaN');
+    expect(ad.headPolygon).not.toContain('NaN');
+
+    // Exact quadratic Bézier bounds extend beyond x2=220 because the curve bulges right to >=230
+    const bb = computeQuadraticBezierBounds(
+      { x: 100, y: 200 },
+      ad.ctrlPoint!,
+      { x: 220, y: 200 }
+    );
+    expect(bb.maxX).toBeGreaterThanOrEqual(230);
+    expect(bb.minY).toBeLessThanOrEqual(140);
+
+    // Hit-testing succeeds right at the shifted 2D midpoint (230, 140)
+    const graph: MoleculeGraph = {
+      atoms: [],
+      bonds: [],
+      annotations: [
+        {
+          id: 'arr_2d',
+          type: 'arrow',
+          x1: 100,
+          y1: 200,
+          x2: 220,
+          y2: 200,
+          style: 'curved-half',
+          curveOffset: 120,
+          curveShift: 140,
+        },
+      ],
+    };
+    expect(findNearestAnnotation({ x: 230, y: 140 }, graph.annotations)?.id).toBe('arr_2d');
+
+    // Scaling preserves both curveOffset (scaled by sy) and curveShift (scaled by sx)
+    const scaled = scaleSelection(graph, new Set(), new Set(['arr_2d']), 1.5, 2.0, { x: 160, y: 200 });
+    const sArr = scaled.annotations![0];
+    expect(sArr.type === 'arrow' && sArr.curveOffset).toBeCloseTo(240, 2);
+    expect(sArr.type === 'arrow' && sArr.curveShift).toBeCloseTo(210, 2);
+
+    // Horizontal flip mirrors the asymmetric curve cleanly (x-apex mirrors across centroid, y stays at 140)
+    const flippedH = flipSelection(graph, new Set(), new Set(['arr_2d']), 'horizontal');
+    const fhArr = flippedH.annotations![0];
+    expect(fhArr.type).toBe('arrow');
+    if (fhArr.type === 'arrow') {
+      const fhData = computeArrowRenderData(
+        fhArr.x1,
+        fhArr.y1,
+        fhArr.x2,
+        fhArr.y2,
+        fhArr.style,
+        fhArr.curveOffset,
+        fhArr.curveShift
+      );
+      expect(fhData.labelY).toBeCloseTo(140, 2);
+      // Since x1,x2 swapped horizontally, the bulge should now be shifted toward the new left end (fhArr.x2)
+      expect(fhData.labelX).toBeLessThan((fhArr.x1 + fhArr.x2) / 2);
+    }
+
+    // SVG export outputs valid SVG without NaN
+    const svg = exportToSvgString(graph);
+    expect(svg).toContain('<path');
+    expect(svg).not.toContain('NaN');
   });
 });

@@ -147,11 +147,14 @@ export function computeCurvedArrowControlPoint(
   y1: number,
   x2: number,
   y2: number,
-  curveOffset?: number
+  curveOffset?: number,
+  curveShift?: number
 ): Point {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
   // Normal pointing "upward" (left-hand normal of left->right vector in SVG Y-down coords)
   const nx = dy / len;
   const ny = -dx / len;
@@ -159,10 +162,49 @@ export function computeCurvedArrowControlPoint(
     typeof curveOffset === 'number' && Number.isFinite(curveOffset)
       ? curveOffset
       : Math.min(54, Math.max(20, len * 0.32));
+  const shift =
+    typeof curveShift === 'number' && Number.isFinite(curveShift)
+      ? curveShift
+      : 0;
   return {
-    x: (x1 + x2) / 2 + nx * bow,
-    y: (y1 + y2) / 2 + ny * bow,
+    x: (x1 + x2) / 2 + nx * bow + ux * shift,
+    y: (y1 + y2) / 2 + ny * bow + uy * shift,
   };
+}
+
+export function computeQuadraticBezierBounds(
+  p1: Point,
+  ctrl: Point,
+  p2: Point
+): { minX: number; maxX: number; minY: number; maxY: number } {
+  let minX = Math.min(p1.x, p2.x);
+  let maxX = Math.max(p1.x, p2.x);
+  let minY = Math.min(p1.y, p2.y);
+  let maxY = Math.max(p1.y, p2.y);
+
+  const denomX = p1.x - 2 * ctrl.x + p2.x;
+  if (Math.abs(denomX) > 1e-6) {
+    const tx = (p1.x - ctrl.x) / denomX;
+    if (tx > 0 && tx < 1) {
+      const omt = 1 - tx;
+      const x = omt * omt * p1.x + 2 * omt * tx * ctrl.x + tx * tx * p2.x;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+    }
+  }
+
+  const denomY = p1.y - 2 * ctrl.y + p2.y;
+  if (Math.abs(denomY) > 1e-6) {
+    const ty = (p1.y - ctrl.y) / denomY;
+    if (ty > 0 && ty < 1) {
+      const omt = 1 - ty;
+      const y = omt * omt * p1.y + 2 * omt * ty * ctrl.y + ty * ty * p2.y;
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+  }
+
+  return { minX, maxX, minY, maxY };
 }
 
 export function findNearestAnnotation(
@@ -185,10 +227,17 @@ export function findNearestAnnotation(
     } else if (ann.type === 'arrow') {
       const isCurved = ann.style === 'curved' || ann.style === 'curved-half';
       if (isCurved) {
-        const ctrl = computeCurvedArrowControlPoint(ann.x1, ann.y1, ann.x2, ann.y2, ann.curveOffset);
+        const ctrl = computeCurvedArrowControlPoint(
+          ann.x1,
+          ann.y1,
+          ann.x2,
+          ann.y2,
+          ann.curveOffset,
+          ann.curveShift
+        );
         let minD = Infinity;
         let prev: Point = { x: ann.x1, y: ann.y1 };
-        const steps = 14;
+        const steps = 20;
         for (let s = 1; s <= steps; s++) {
           const t = s / steps;
           const omt = 1 - t;

@@ -5,6 +5,7 @@ import {
   BOND_LENGTH,
   computeChainPoints,
   computeOptimalSproutAngle,
+  computeQuadraticBezierBounds,
   computeRingDragPreview,
   computeRingPlacement,
   createRingDragAnchor,
@@ -347,11 +348,31 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         minY = Math.min(minY, ann.y1, ann.y2);
         maxY = Math.max(maxY, ann.y1, ann.y2);
         if (ann.style === 'curved' || ann.style === 'curved-half') {
-          const ad = computeArrowRenderData(ann.x1, ann.y1, ann.x2, ann.y2, ann.style, ann.curveOffset);
-          minX = Math.min(minX, ad.labelX);
-          maxX = Math.max(maxX, ad.labelX);
-          minY = Math.min(minY, ad.labelY);
-          maxY = Math.max(maxY, ad.labelY);
+          const ad = computeArrowRenderData(
+            ann.x1,
+            ann.y1,
+            ann.x2,
+            ann.y2,
+            ann.style,
+            ann.curveOffset,
+            ann.curveShift
+          );
+          if (ad.ctrlPoint) {
+            const bb = computeQuadraticBezierBounds(
+              { x: ann.x1, y: ann.y1 },
+              ad.ctrlPoint,
+              { x: ann.x2, y: ann.y2 }
+            );
+            minX = Math.min(minX, bb.minX);
+            maxX = Math.max(maxX, bb.maxX);
+            minY = Math.min(minY, bb.minY);
+            maxY = Math.max(maxY, bb.maxY);
+          } else {
+            minX = Math.min(minX, ad.labelX);
+            maxX = Math.max(maxX, ad.labelX);
+            minY = Math.min(minY, ad.labelY);
+            maxY = Math.max(maxY, ad.labelY);
+          }
         }
       } else if (ann.type === 'text') {
         const fs = ann.fontSize ?? 13.5;
@@ -1123,16 +1144,31 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       const len = Math.hypot(dx, dy) || 1;
       const midX = (curveDrag.x1 + curveDrag.x2) / 2;
       const midY = (curveDrag.y1 + curveDrag.y2) / 2;
+      const ux = dx / len;
+      const uy = dy / len;
       const nx = dy / len;
       const ny = -dx / len;
-      const apexOffset = (worldPt.x - midX) * nx + (worldPt.y - midY) * ny;
-      let nextCurveOffset = Math.max(-260, Math.min(260, apexOffset * 2));
-      if (!e.shiftKey && Math.abs(nextCurveOffset) < 6) {
+      const vx = worldPt.x - midX;
+      const vy = worldPt.y - midY;
+      // Exact 2D midpoint tracking: Q(0.5) = mid + 0.5 * (C - mid) = worldPt => C - mid = 2 * (worldPt - mid)
+      let nextCurveOffset = (vx * nx + vy * ny) * 2;
+      let nextCurveShift = (vx * ux + vy * uy) * 2;
+      const maxRadius = Math.max(520, len * 3.5);
+      const radius = Math.hypot(nextCurveOffset, nextCurveShift);
+      if (radius > maxRadius) {
+        const k = maxRadius / radius;
+        nextCurveOffset *= k;
+        nextCurveShift *= k;
+      }
+      if (!e.shiftKey && Math.hypot(vx, vy) < 4) {
         nextCurveOffset = 0;
+        nextCurveShift = 0;
       }
       setLiveGraphOverride(
         updateAnnotation(curveDrag.baseGraph, curveDrag.annId, (a) =>
-          a.type === 'arrow' ? { ...a, curveOffset: nextCurveOffset } : a
+          a.type === 'arrow'
+            ? { ...a, curveOffset: nextCurveOffset, curveShift: nextCurveShift }
+            : a
         )
       );
       if (!curveDrag.moved) setCurveDrag({ ...curveDrag, moved: true });
@@ -1444,7 +1480,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         const draggedAnns = new Set<string>();
         for (const ann of displayGraph.annotations ?? []) {
           if (ann.type === 'arrow') {
-            const ad = computeArrowRenderData(ann.x1, ann.y1, ann.x2, ann.y2, ann.style ?? 'straight', ann.curveOffset);
+            const ad = computeArrowRenderData(
+              ann.x1,
+              ann.y1,
+              ann.x2,
+              ann.y2,
+              ann.style ?? 'straight',
+              ann.curveOffset,
+              ann.curveShift
+            );
             const pts = [
               { x: ann.x1, y: ann.y1 },
               { x: ann.x2, y: ann.y2 },
@@ -1489,7 +1533,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         const draggedAnns = new Set<string>();
         for (const ann of displayGraph.annotations ?? []) {
           if (ann.type === 'arrow') {
-            const ad = computeArrowRenderData(ann.x1, ann.y1, ann.x2, ann.y2, ann.style ?? 'straight', ann.curveOffset);
+            const ad = computeArrowRenderData(
+              ann.x1,
+              ann.y1,
+              ann.x2,
+              ann.y2,
+              ann.style ?? 'straight',
+              ann.curveOffset,
+              ann.curveShift
+            );
             const pts = [
               { x: ann.x1, y: ann.y1 },
               { x: ann.x2, y: ann.y2 },
@@ -1755,7 +1807,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       ann.x2,
       ann.y2,
       arrowStyle,
-      ann.curveOffset
+      ann.curveOffset,
+      ann.curveShift
     );
     const chordMidX = (ann.x1 + ann.x2) / 2;
     const chordMidY = (ann.y1 + ann.y2) / 2;
@@ -2316,7 +2369,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                 ann.x2,
                 ann.y2,
                 ann.style ?? 'curved',
-                ann.curveOffset
+                ann.curveOffset,
+                ann.curveShift
               );
               return (
                 <g

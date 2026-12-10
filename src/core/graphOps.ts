@@ -5,6 +5,7 @@ import {
   ATOM_HIT_RADIUS,
   BOND_HIT_DISTANCE,
   computeCurvedArrowControlPoint,
+  computeQuadraticBezierBounds,
   dist,
   distanceToSegment,
   findNearestAtom,
@@ -875,13 +876,23 @@ export function getCombinedSelectionCentroid(
       minY = Math.min(minY, ann.y1, ann.y2);
       maxY = Math.max(maxY, ann.y1, ann.y2);
       if (ann.style === 'curved' || ann.style === 'curved-half') {
-        const ctrl = computeCurvedArrowControlPoint(ann.x1, ann.y1, ann.x2, ann.y2, ann.curveOffset);
-        const apexX = 0.25 * ann.x1 + 0.5 * ctrl.x + 0.25 * ann.x2;
-        const apexY = 0.25 * ann.y1 + 0.5 * ctrl.y + 0.25 * ann.y2;
-        minX = Math.min(minX, apexX);
-        maxX = Math.max(maxX, apexX);
-        minY = Math.min(minY, apexY);
-        maxY = Math.max(maxY, apexY);
+        const ctrl = computeCurvedArrowControlPoint(
+          ann.x1,
+          ann.y1,
+          ann.x2,
+          ann.y2,
+          ann.curveOffset,
+          ann.curveShift
+        );
+        const bb = computeQuadraticBezierBounds(
+          { x: ann.x1, y: ann.y1 },
+          ctrl,
+          { x: ann.x2, y: ann.y2 }
+        );
+        minX = Math.min(minX, bb.minX);
+        maxX = Math.max(maxX, bb.maxX);
+        minY = Math.min(minY, bb.minY);
+        maxY = Math.max(maxY, bb.maxY);
       }
     } else {
       minX = Math.min(minX, ann.x);
@@ -923,7 +934,7 @@ export function translateSelection(
 
 /**
  * Scale ONLY the selected atoms and annotations independently in X and Y around `anchor`
- * (defaults to combined selection centroid). Preserves exact Bézier curvature on curved arrows
+ * (defaults to combined selection centroid). Preserves exact 2D Bézier curvature on curved arrows
  * and scales text annotation fontSize smoothly.
  */
 export function scaleSelection(
@@ -970,22 +981,38 @@ export function scaleSelection(
                 ann.y1,
                 ann.x2,
                 ann.y2,
-                ann.curveOffset
+                ann.curveOffset,
+                ann.curveShift
               );
               const ncx = pivot.x + (oldCtrl.x - pivot.x) * sx;
               const ncy = pivot.y + (oldCtrl.y - pivot.y) * sy;
               const ndx = nx2 - nx1;
               const ndy = ny2 - ny1;
               const nLen = Math.hypot(ndx, ndy) || 1;
+              const nux = ndx / nLen;
+              const nuy = ndy / nLen;
               const nnx = ndy / nLen;
               const nny = -ndx / nLen;
               const nMidX = (nx1 + nx2) / 2;
               const nMidY = (ny1 + ny2) / 2;
-              const nextCurveOffset = Math.max(
-                -260,
-                Math.min(260, (ncx - nMidX) * nnx + (ncy - nMidY) * nny)
-              );
-              return { ...ann, x1: nx1, y1: ny1, x2: nx2, y2: ny2, curveOffset: nextCurveOffset };
+              let nextCurveOffset = (ncx - nMidX) * nnx + (ncy - nMidY) * nny;
+              let nextCurveShift = (ncx - nMidX) * nux + (ncy - nMidY) * nuy;
+              const maxR = Math.max(600, nLen * 4);
+              const r = Math.hypot(nextCurveOffset, nextCurveShift);
+              if (r > maxR) {
+                const k = maxR / r;
+                nextCurveOffset *= k;
+                nextCurveShift *= k;
+              }
+              return {
+                ...ann,
+                x1: nx1,
+                y1: ny1,
+                x2: nx2,
+                y2: ny2,
+                curveOffset: nextCurveOffset,
+                curveShift: Math.abs(nextCurveShift) < 1e-6 ? 0 : nextCurveShift,
+              };
             }
             return { ...ann, x1: nx1, y1: ny1, x2: nx2, y2: ny2 };
           }
@@ -1085,15 +1112,43 @@ export function flipSelection(
           if (ann.type === 'arrow') {
             const p1 = flipPt(ann.x1, ann.y1);
             const p2 = flipPt(ann.x2, ann.y2);
-            const nextOffset =
-              typeof ann.curveOffset === 'number' ? -ann.curveOffset : undefined;
+            if (ann.style === 'curved' || ann.style === 'curved-half') {
+              const oldCtrl = computeCurvedArrowControlPoint(
+                ann.x1,
+                ann.y1,
+                ann.x2,
+                ann.y2,
+                ann.curveOffset,
+                ann.curveShift
+              );
+              const fc = flipPt(oldCtrl.x, oldCtrl.y);
+              const fdx = p2.x - p1.x;
+              const fdy = p2.y - p1.y;
+              const fLen = Math.hypot(fdx, fdy) || 1;
+              const fux = fdx / fLen;
+              const fuy = fdy / fLen;
+              const fnx = fdy / fLen;
+              const fny = -fdx / fLen;
+              const fMidX = (p1.x + p2.x) / 2;
+              const fMidY = (p1.y + p2.y) / 2;
+              const nextOffset = (fc.x - fMidX) * fnx + (fc.y - fMidY) * fny;
+              const nextShift = (fc.x - fMidX) * fux + (fc.y - fMidY) * fuy;
+              return {
+                ...ann,
+                x1: p1.x,
+                y1: p1.y,
+                x2: p2.x,
+                y2: p2.y,
+                curveOffset: nextOffset,
+                ...(Math.abs(nextShift) > 1e-6 ? { curveShift: nextShift } : { curveShift: 0 }),
+              };
+            }
             return {
               ...ann,
               x1: p1.x,
               y1: p1.y,
               x2: p2.x,
               y2: p2.y,
-              ...(nextOffset !== undefined ? { curveOffset: nextOffset } : {}),
             };
           }
           return { ...ann, ...flipPt(ann.x, ann.y) };

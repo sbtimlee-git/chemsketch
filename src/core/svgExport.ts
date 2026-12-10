@@ -3,6 +3,7 @@ import { FUNCTIONAL_GROUPS, getDynamicSuperatomLabel } from './functionalGroups'
 import {
   computeCurvedArrowControlPoint,
   computeOptimalSproutAngle,
+  computeQuadraticBezierBounds,
   estimateMultilineTextBounds,
   findBondRingCentroids,
   shouldPutHydrogensOnLeft,
@@ -574,7 +575,8 @@ export function computeArrowRenderData(
   x2: number,
   y2: number,
   style: ArrowStyle = 'straight',
-  curveOffset?: number
+  curveOffset?: number,
+  curveShift?: number
 ): ArrowRenderData {
   const isCurved = style === 'curved' || style === 'curved-half';
   const isDashed = style === 'dashed' || style === 'dashed-half';
@@ -583,7 +585,7 @@ export function computeArrowRenderData(
   const hw = 1.0; // Exact half of 2px arrow shaft strokeWidth
 
   if (isCurved) {
-    const ctrl = computeCurvedArrowControlPoint(x1, y1, x2, y2, curveOffset);
+    const ctrl = computeCurvedArrowControlPoint(x1, y1, x2, y2, curveOffset, curveShift);
     // Exact tangent at t = 1 of quadratic Bézier Q(t) is 2 * (P2 - ctrl)
     let tx = x2 - ctrl.x;
     let ty = y2 - ctrl.y;
@@ -600,17 +602,29 @@ export function computeArrowRenderData(
     const nx = uy * barbSign;
     const ny = -ux * barbSign;
 
-    // De Casteljau subdivision: find exact parameter s so Q(s) stops cleanly inside the arrowhead base
+    // De Casteljau subdivision: step backward from t = 1 to bracket Q(s) closest to the tip,
+    // ensuring clean arrowhead join even under strong asymmetric 2D bends.
     const chordLen = Math.hypot(x2 - x1, y2 - y1) || 1;
-    const desiredTrim = Math.min(isHalf ? 8.2 : 6.8, chordLen * 0.42);
-    let lo = 0.05;
+    const desiredTrim = Math.min(isHalf ? 8.2 : 6.8, Math.max(chordLen, tLen) * 0.42);
+    const evalDist = (t: number) => {
+      const omt = 1 - t;
+      const qx = omt * omt * x1 + 2 * omt * t * ctrl.x + t * t * x2;
+      const qy = omt * omt * y1 + 2 * omt * t * ctrl.y + t * t * y2;
+      return Math.hypot(x2 - qx, y2 - qy);
+    };
     let hi = 1.0;
+    let lo = 0.05;
+    for (let step = 1; step <= 48; step++) {
+      const cand = Math.max(0.05, 1.0 - step * 0.02);
+      if (evalDist(cand) >= desiredTrim) {
+        lo = cand;
+        break;
+      }
+      hi = cand;
+    }
     for (let iter = 0; iter < 10; iter++) {
       const mid = (lo + hi) * 0.5;
-      const omt = 1 - mid;
-      const qx = omt * omt * x1 + 2 * omt * mid * ctrl.x + mid * mid * x2;
-      const qy = omt * omt * y1 + 2 * omt * mid * ctrl.y + mid * mid * y2;
-      if (Math.hypot(x2 - qx, y2 - qy) > desiredTrim) {
+      if (evalDist(mid) > desiredTrim) {
         lo = mid;
       } else {
         hi = mid;
@@ -761,12 +775,25 @@ export function exportToSvgString(
         ann.x2,
         ann.y2,
         ann.style ?? 'straight',
-        ann.curveOffset
+        ann.curveOffset,
+        ann.curveShift
       );
-      minX = Math.min(minX, ann.x1, ann.x2, arrowData.ctrlPoint?.x ?? ann.x1);
-      maxX = Math.max(maxX, ann.x1, ann.x2, arrowData.ctrlPoint?.x ?? ann.x2);
-      minY = Math.min(minY, ann.y1 - 16, ann.y2 - 16, (arrowData.ctrlPoint?.y ?? ann.y1) - 12);
-      maxY = Math.max(maxY, ann.y1 + 16, ann.y2 + 16, (arrowData.ctrlPoint?.y ?? ann.y2) + 12);
+      if (arrowData.ctrlPoint) {
+        const bb = computeQuadraticBezierBounds(
+          { x: ann.x1, y: ann.y1 },
+          arrowData.ctrlPoint,
+          { x: ann.x2, y: ann.y2 }
+        );
+        minX = Math.min(minX, bb.minX - 12);
+        maxX = Math.max(maxX, bb.maxX + 12);
+        minY = Math.min(minY, bb.minY - 16);
+        maxY = Math.max(maxY, bb.maxY + 16);
+      } else {
+        minX = Math.min(minX, ann.x1, ann.x2);
+        maxX = Math.max(maxX, ann.x1, ann.x2);
+        minY = Math.min(minY, ann.y1 - 16, ann.y2 - 16);
+        maxY = Math.max(maxY, ann.y1 + 16, ann.y2 + 16);
+      }
     } else if (ann.type === 'text') {
       const fs = ann.fontSize ?? 13.5;
       const bounds = estimateMultilineTextBounds(ann.text, fs);
@@ -910,7 +937,8 @@ export function exportToSvgString(
         ann.x2,
         ann.y2,
         ann.style ?? 'straight',
-        ann.curveOffset
+        ann.curveOffset,
+        ann.curveShift
       );
       annParts.push(
         `<path d="${arrowData.shaftPath}" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"${
