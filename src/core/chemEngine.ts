@@ -250,13 +250,64 @@ export async function fetchCasByIupacName(iupacName: string, cid?: number): Prom
 }
 
 /**
+ * Build an OpenChemLib Molecule from a MoleculeGraph and normalize wedge/dash bond direction:
+ * OpenChemLib/MOLfile V2000 requires the narrow tip (`bondAtom(0)`) to sit on the stereocenter.
+ * If a user drew a wedge or dash bond *into* a chiral center (narrow tip on an achiral substituent,
+ * wide end on the chiral center) — or between two chiral centers where `a0` already has another
+ * outgoing stereobond while `a1` has none — flip the bond's internal atom order so CIP (R)/(S)
+ * parity and Isomeric SMILES are always computed reliably regardless of draw direction.
+ */
+function parseGraphToOclMol(graph: MoleculeGraph): OCL.Molecule {
+  const molfile = toMolfile(graph);
+  const oclMol = OCL.Molecule.fromMolfile(molfile);
+  oclMol.ensureHelperArrays(OCL.Molecule.cHelperCIP);
+
+  const bondCount = oclMol.getAllBonds();
+  const outgoingStereoCount = new Map<number, number>();
+  for (let b = 0; b < bondCount; b++) {
+    const bt = oclMol.getBondType(b);
+    if (bt === OCL.Molecule.cBondTypeUp || bt === OCL.Molecule.cBondTypeDown) {
+      const a0 = oclMol.getBondAtom(0, b);
+      outgoingStereoCount.set(a0, (outgoingStereoCount.get(a0) ?? 0) + 1);
+    }
+  }
+
+  let flipped = false;
+  for (let b = 0; b < bondCount; b++) {
+    const bt = oclMol.getBondType(b);
+    if (bt !== OCL.Molecule.cBondTypeUp && bt !== OCL.Molecule.cBondTypeDown) continue;
+    const a0 = oclMol.getBondAtom(0, b);
+    const a1 = oclMol.getBondAtom(1, b);
+    const s0 = oclMol.isAtomStereoCenter(a0);
+    const s1 = oclMol.isAtomStereoCenter(a1);
+
+    const shouldFlip =
+      (!s0 && s1) ||
+      (s0 && s1 && (outgoingStereoCount.get(a0) ?? 0) > 1 && (outgoingStereoCount.get(a1) ?? 0) === 0);
+
+    if (shouldFlip) {
+      oclMol.setBondAtom(0, b, a1);
+      oclMol.setBondAtom(1, b, a0);
+      outgoingStereoCount.set(a0, Math.max(0, (outgoingStereoCount.get(a0) ?? 1) - 1));
+      outgoingStereoCount.set(a1, (outgoingStereoCount.get(a1) ?? 0) + 1);
+      flipped = true;
+    }
+  }
+
+  if (flipped) {
+    oclMol.setParitiesValid(0);
+    oclMol.ensureHelperArrays(OCL.Molecule.cHelperCIP);
+  }
+  return oclMol;
+}
+
+/**
  * Convert a MoleculeGraph to Isomeric Canonical SMILES (preserving @/@@ chirality and E/Z double bonds).
  */
 export function graphToSmiles(graph: MoleculeGraph): string {
   if (graph.atoms.length === 0) return '';
   try {
-    const molfile = toMolfile(graph);
-    const oclMol = OCL.Molecule.fromMolfile(molfile);
+    const oclMol = parseGraphToOclMol(graph);
     return oclMol.toIsomericSmiles();
   } catch {
     return '';
@@ -332,8 +383,7 @@ export function clean2DLayout(
   centerOn: { x: number; y: number } = { x: 420, y: 280 }
 ): MoleculeGraph {
   if (graph.atoms.length === 0) return graph;
-  const molfile = toMolfile(graph);
-  const oclMol = OCL.Molecule.fromMolfile(molfile);
+  const oclMol = parseGraphToOclMol(graph);
   // Ensure atom/bond stereochemical parities are computed before inventing fresh 2D coordinates
   oclMol.ensureHelperArrays(OCL.Molecule.cHelperParities);
   oclMol.inventCoordinates();
@@ -369,8 +419,7 @@ export function cleanSelected2DLayout(
   const oldCx = subAtoms.reduce((s, a) => s + a.x, 0) / subAtoms.length;
   const oldCy = subAtoms.reduce((s, a) => s + a.y, 0) / subAtoms.length;
 
-  const molfile = toMolfile(subGraph);
-  const oclMol = OCL.Molecule.fromMolfile(molfile);
+  const oclMol = parseGraphToOclMol(subGraph);
   oclMol.ensureHelperArrays(OCL.Molecule.cHelperParities);
   oclMol.inventCoordinates();
   const cleanedMol = oclMol.toMolfile();
@@ -527,7 +576,7 @@ export function computeStereoLabels(graph: MoleculeGraph, prebuiltOclMol?: OCL.M
 
   try {
     const expanded = expandSuperatoms(graph);
-    const oclMol = prebuiltOclMol ?? OCL.Molecule.fromMolfile(toMolfile(graph));
+    const oclMol = prebuiltOclMol ?? parseGraphToOclMol(graph);
     oclMol.ensureHelperArrays(OCL.Molecule.cHelperCIP);
 
     const originalAtomIds = new Set(graph.atoms.map((a) => a.id));
@@ -650,8 +699,7 @@ export function computeFullProperties(graph: MoleculeGraph): MoleculeProperties 
   let stereo: StereoLabels = { atomStereo: {}, bondStereo: {}, chiralAtomIds: [] };
 
   try {
-    const molfile = toMolfile(graph);
-    const oclMol = OCL.Molecule.fromMolfile(molfile);
+    const oclMol = parseGraphToOclMol(graph);
     smiles = oclMol.toIsomericSmiles();
     const props = new OCL.MoleculeProperties(oclMol);
     cLogP = props.logP;

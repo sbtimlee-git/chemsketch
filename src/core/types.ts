@@ -36,6 +36,14 @@ export interface Bond {
   color?: string;
 }
 
+export type ArrowStyle =
+  | 'straight'
+  | 'straight-half'
+  | 'dashed'
+  | 'dashed-half'
+  | 'curved'
+  | 'curved-half';
+
 export interface ReactionArrowAnnotation {
   id: string;
   type: 'arrow';
@@ -43,6 +51,7 @@ export interface ReactionArrowAnnotation {
   y1: number;
   x2: number;
   y2: number;
+  style?: ArrowStyle;
   labelAbove?: string;
   labelBelow?: string;
   color?: string;

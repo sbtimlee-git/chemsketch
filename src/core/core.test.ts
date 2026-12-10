@@ -43,6 +43,7 @@ import {
 } from './graphOps';
 import { fromCdxml, fromMolfile, toMolfile, toSdf } from './molfile';
 import {
+  computeArrowRenderData,
   computeAtomSymbolDecorations,
   computeBondPrimitives,
   exportToSvgString,
@@ -1165,5 +1166,122 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(findNearestAnnotation({ x: 145, y: 148 }, g.annotations)?.id).toBe('t1');
     // Far outside does not hit
     expect(findNearestAnnotation({ x: 400, y: 150 }, g.annotations)).toBeNull();
+  });
+
+  it('computes identical (R)/(S) CIP parity and Isomeric SMILES whether a wedge/dash bond is drawn outgoing or incoming to a chiral center', () => {
+    // 2-butanol geometry: c0(0,0) - c1(46,0) - c2(69,-40) - c3(115,-40), c1 - o4(69,40)
+    const atoms = [
+      { id: 'c0', element: 'C', x: 0, y: 0, charge: 0 },
+      { id: 'c1', element: 'C', x: 46, y: 0, charge: 0 },
+      { id: 'c2', element: 'C', x: 69, y: -40, charge: 0 },
+      { id: 'c3', element: 'C', x: 115, y: -40, charge: 0 },
+      { id: 'o4', element: 'O', x: 69, y: 40, charge: 0 },
+    ];
+    const baseBonds = [
+      { id: 'b12', from: 'c1', to: 'c2', order: 1 as const, stereo: 'none' as const },
+      { id: 'b23', from: 'c2', to: 'c3', order: 1 as const, stereo: 'none' as const },
+      { id: 'b14', from: 'c1', to: 'o4', order: 1 as const, stereo: 'none' as const },
+    ];
+
+    const wedgeOut: MoleculeGraph = {
+      atoms,
+      bonds: [{ id: 'b01', from: 'c1', to: 'c0', order: 1, stereo: 'wedge' }, ...baseBonds],
+    };
+    const wedgeIn: MoleculeGraph = {
+      atoms,
+      bonds: [{ id: 'b01', from: 'c0', to: 'c1', order: 1, stereo: 'wedge' }, ...baseBonds],
+    };
+    const dashOut: MoleculeGraph = {
+      atoms,
+      bonds: [{ id: 'b01', from: 'c1', to: 'c0', order: 1, stereo: 'dash' }, ...baseBonds],
+    };
+    const dashIn: MoleculeGraph = {
+      atoms,
+      bonds: [{ id: 'b01', from: 'c0', to: 'c1', order: 1, stereo: 'dash' }, ...baseBonds],
+    };
+
+    const pWedgeOut = computeFullProperties(wedgeOut);
+    const pWedgeIn = computeFullProperties(wedgeIn);
+    expect(pWedgeOut.stereo.atomStereo['c1']).toBeDefined();
+    expect(pWedgeIn.stereo.atomStereo['c1']).toBe(pWedgeOut.stereo.atomStereo['c1']);
+    expect(pWedgeIn.smiles).toBe(pWedgeOut.smiles);
+    expect(pWedgeIn.smiles).toContain('@');
+
+    const pDashOut = computeFullProperties(dashOut);
+    const pDashIn = computeFullProperties(dashIn);
+    expect(pDashOut.stereo.atomStereo['c1']).toBeDefined();
+    expect(pDashOut.stereo.atomStereo['c1']).not.toBe(pWedgeOut.stereo.atomStereo['c1']);
+    expect(pDashIn.stereo.atomStereo['c1']).toBe(pDashOut.stereo.atomStereo['c1']);
+    expect(pDashIn.smiles).toBe(pDashOut.smiles);
+
+    // Converting an incoming plain bond (c0 -> c1) to wedge automatically puts narrow tip at higher-degree c1
+    const plainIn: MoleculeGraph = {
+      atoms,
+      bonds: [{ id: 'b01', from: 'c0', to: 'c1', order: 1, stereo: 'none' }, ...baseBonds],
+    };
+    const converted = cycleOrSetBond(plainIn, 'b01', 'wedge');
+    expect(converted.bonds[0].from).toBe('c1');
+    expect(converted.bonds[0].to).toBe('c0');
+  });
+
+  it('supports all 6 arrow styles (straight, dashed, curved x full/half head) with curved hit-testing and SVG export', () => {
+    const styles = [
+      'straight',
+      'straight-half',
+      'dashed',
+      'dashed-half',
+      'curved',
+      'curved-half',
+    ] as const;
+
+    let g: MoleculeGraph = { atoms: [], bonds: [], annotations: [] };
+    styles.forEach((st, idx) => {
+      const y = 100 + idx * 50;
+      const data = computeArrowRenderData(100, y, 200, y, st);
+      if (st.startsWith('dashed')) expect(data.dashArray).toBeTruthy();
+      else expect(data.dashArray).toBeUndefined();
+      if (st.startsWith('curved')) {
+        expect(data.shaftPath).toContain(' Q ');
+        expect(data.ctrlPoint).toBeDefined();
+      } else {
+        expect(data.shaftPath).toContain(' L ');
+      }
+      g = addAnnotation(g, { id: `arr_${st}`, type: 'arrow', x1: 100, y1: y, x2: 200, y2: y, style: st });
+    });
+
+    // Half-head polygon differs from full-head polygon
+    expect(computeArrowRenderData(100, 100, 200, 100, 'straight').headPolygon).not.toBe(
+      computeArrowRenderData(100, 100, 200, 100, 'straight-half').headPolygon
+    );
+    expect(computeArrowRenderData(100, 100, 200, 100, 'curved').headPolygon).not.toBe(
+      computeArrowRenderData(100, 100, 200, 100, 'curved-half').headPolygon
+    );
+
+    // Hit-test along the arched apex of the curved arrow (idx=4 -> y=300, apex bowed upward ~16px)
+    const curvedData = computeArrowRenderData(100, 300, 200, 300, 'curved');
+    expect(findNearestAnnotation({ x: curvedData.labelX, y: curvedData.labelY }, g.annotations)?.id).toBe(
+      'arr_curved'
+    );
+
+    const svg = exportToSvgString(g);
+    expect(svg).toContain('stroke-dasharray="5 4"');
+    expect(svg).toContain(' Q ');
+  });
+
+  it('supports multiline text annotations with full-height hit-testing and SVG <tspan> line breaks', () => {
+    const g = addAnnotation(
+      { atoms: [], bonds: [] },
+      { id: 'multi1', type: 'text', x: 200, y: 120, text: 'Step 1: Pd/C\nStep 2: H2\n95% yield' }
+    );
+    // Clicking on line 1 (y=120), line 2 (y=139), and line 3 (y=158) all hit the annotation!
+    expect(findNearestAnnotation({ x: 200, y: 120 }, g.annotations)?.id).toBe('multi1');
+    expect(findNearestAnnotation({ x: 200, y: 139 }, g.annotations)?.id).toBe('multi1');
+    expect(findNearestAnnotation({ x: 200, y: 158 }, g.annotations)?.id).toBe('multi1');
+
+    const svg = exportToSvgString(g);
+    expect(svg).toContain('<tspan');
+    expect(svg).toContain('dy="19"');
+    expect(svg).toContain('Step 1: Pd/C');
+    expect(svg).toContain('95% yield');
   });
 });

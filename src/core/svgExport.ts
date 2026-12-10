@@ -1,7 +1,13 @@
 import { computeImplicitHydrogens, formatCharge, getBondOrderSum, getElementInfo, toSubscript } from './elements';
 import { FUNCTIONAL_GROUPS, getDynamicSuperatomLabel } from './functionalGroups';
-import { computeOptimalSproutAngle, findBondRingCentroids, shouldPutHydrogensOnLeft } from './geometry';
-import { Atom, Bond, MoleculeGraph, StereoLabels } from './types';
+import {
+  computeCurvedArrowControlPoint,
+  computeOptimalSproutAngle,
+  estimateMultilineTextBounds,
+  findBondRingCentroids,
+  shouldPutHydrogensOnLeft,
+} from './geometry';
+import { ArrowStyle, Atom, Bond, MoleculeGraph, StereoLabels } from './types';
 
 export interface RenderAtomLabel {
   text: string;
@@ -482,6 +488,105 @@ function escapeXml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+export interface ArrowRenderData {
+  /** SVG path `d` for the arrow shaft (straight or quadratic Bézier) */
+  shaftPath: string;
+  /** SVG path `d` for full hover hit-halo */
+  haloPath: string;
+  /** SVG polygon points for filled arrowhead (full or half-barb fishhook) */
+  headPolygon: string;
+  /** Optional stroke-dasharray for dashed arrows */
+  dashArray?: string;
+  /** Anchor midpoint for above/below reaction condition labels */
+  labelX: number;
+  labelY: number;
+  /** Optional quadratic control point for bounding box calculation */
+  ctrlPoint?: { x: number; y: number };
+}
+
+/**
+ * Compute crisp SVG geometry for all 6 reaction/mechanism arrow styles:
+ * - straight / straight-half (full or upper half-barb harpoon)
+ * - dashed / dashed-half
+ * - curved / curved-half (2e- / 1e- fishhook mechanism arrow with exact tip tangent alignment)
+ */
+export function computeArrowRenderData(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  style: ArrowStyle = 'straight'
+): ArrowRenderData {
+  const isCurved = style === 'curved' || style === 'curved-half';
+  const isDashed = style === 'dashed' || style === 'dashed-half';
+  const isHalf = style === 'straight-half' || style === 'dashed-half' || style === 'curved-half';
+  const dashArray = isDashed ? '5 4' : undefined;
+
+  if (isCurved) {
+    const ctrl = computeCurvedArrowControlPoint(x1, y1, x2, y2);
+    // Exact tangent at t = 1 of quadratic Bézier Q(t) is 2 * (P2 - ctrl)
+    const tx = x2 - ctrl.x;
+    const ty = y2 - ctrl.y;
+    const tLen = Math.hypot(tx, ty) || 1;
+    const ux = tx / tLen;
+    const uy = ty / tLen;
+    // Outer normal (same side as curve bow, i.e., upper/outer barb for fishhook!)
+    const nx = uy;
+    const ny = -ux;
+
+    // Shorten shaft slightly before tip so arrowhead point is razor sharp
+    const shaftEndX = x2 - ux * 5.5;
+    const shaftEndY = y2 - uy * 5.5;
+    const baseX = x2 - ux * 11;
+    const baseY = y2 - uy * 11;
+    const pTip = `${x2.toFixed(2)},${y2.toFixed(2)}`;
+    const pOuter = `${(baseX + nx * 5.2).toFixed(2)},${(baseY + ny * 5.2).toFixed(2)}`;
+    const pInner = `${(baseX - nx * 4.8).toFixed(2)},${(baseY - ny * 4.8).toFixed(2)}`;
+    const pShaft = `${(x2 - ux * 8.2).toFixed(2)},${(y2 - uy * 8.2).toFixed(2)}`;
+
+    // Midpoint at t = 0.5 on quadratic Bézier
+    const apexX = 0.25 * x1 + 0.5 * ctrl.x + 0.25 * x2;
+    const apexY = 0.25 * y1 + 0.5 * ctrl.y + 0.25 * y2;
+
+    return {
+      shaftPath: `M ${x1.toFixed(2)} ${y1.toFixed(2)} Q ${ctrl.x.toFixed(2)} ${ctrl.y.toFixed(2)} ${shaftEndX.toFixed(2)} ${shaftEndY.toFixed(2)}`,
+      haloPath: `M ${x1.toFixed(2)} ${y1.toFixed(2)} Q ${ctrl.x.toFixed(2)} ${ctrl.y.toFixed(2)} ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+      headPolygon: isHalf ? `${pTip} ${pOuter} ${pShaft}` : `${pTip} ${pOuter} ${pInner}`,
+      dashArray,
+      labelX: apexX,
+      labelY: apexY,
+      ctrlPoint: ctrl,
+    };
+  }
+
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  // Upper/left normal (for left->right arrow, points UP in SVG coords so half-harpoon barb sits cleanly on top)
+  const nx = uy;
+  const ny = -ux;
+
+  const shaftEndX = x2 - ux * 6;
+  const shaftEndY = y2 - uy * 6;
+  const baseX = x2 - ux * 11;
+  const baseY = y2 - uy * 11;
+  const pTip = `${x2.toFixed(2)},${y2.toFixed(2)}`;
+  const pTop = `${(baseX + nx * 5.0).toFixed(2)},${(baseY + ny * 5.0).toFixed(2)}`;
+  const pBot = `${(baseX - nx * 4.6).toFixed(2)},${(baseY - ny * 4.6).toFixed(2)}`;
+  const pShaft = `${(x2 - ux * 8.5).toFixed(2)},${(y2 - uy * 8.5).toFixed(2)}`;
+
+  return {
+    shaftPath: `M ${x1.toFixed(2)} ${y1.toFixed(2)} L ${shaftEndX.toFixed(2)} ${shaftEndY.toFixed(2)}`,
+    haloPath: `M ${x1.toFixed(2)} ${y1.toFixed(2)} L ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+    headPolygon: isHalf ? `${pTip} ${pTop} ${pShaft}` : `${pTip} ${pTop} ${pBot}`,
+    dashArray,
+    labelX: (x1 + x2) / 2,
+    labelY: (y1 + y2) / 2,
+  };
+}
+
 /**
  * Render a clean, cropped standalone SVG string suitable for publication or PNG rasterization.
  */
@@ -535,15 +640,22 @@ export function exportToSvgString(
   }
   for (const ann of annotations) {
     if (ann.type === 'arrow') {
-      minX = Math.min(minX, ann.x1, ann.x2);
-      maxX = Math.max(maxX, ann.x1, ann.x2);
-      minY = Math.min(minY, ann.y1 - 16, ann.y2 - 16);
-      maxY = Math.max(maxY, ann.y1 + 16, ann.y2 + 16);
+      const arrowData = computeArrowRenderData(ann.x1, ann.y1, ann.x2, ann.y2, ann.style ?? 'straight');
+      minX = Math.min(minX, ann.x1, ann.x2, arrowData.ctrlPoint?.x ?? ann.x1);
+      maxX = Math.max(maxX, ann.x1, ann.x2, arrowData.ctrlPoint?.x ?? ann.x2);
+      minY = Math.min(minY, ann.y1 - 16, ann.y2 - 16, (arrowData.ctrlPoint?.y ?? ann.y1) - 12);
+      maxY = Math.max(maxY, ann.y1 + 16, ann.y2 + 16, (arrowData.ctrlPoint?.y ?? ann.y2) + 12);
+    } else if (ann.type === 'text') {
+      const bounds = estimateMultilineTextBounds(ann.text);
+      minX = Math.min(minX, ann.x - bounds.width / 2);
+      maxX = Math.max(maxX, ann.x + bounds.width / 2);
+      minY = Math.min(minY, ann.y - 14);
+      maxY = Math.max(maxY, ann.y - 14 + bounds.height);
     } else {
-      minX = Math.min(minX, ann.x - 24);
-      maxX = Math.max(maxX, ann.x + 24);
-      minY = Math.min(minY, ann.y - 12);
-      maxY = Math.max(maxY, ann.y + 12);
+      minX = Math.min(minX, ann.x - 16);
+      maxX = Math.max(maxX, ann.x + 16);
+      minY = Math.min(minY, ann.y - 16);
+      maxY = Math.max(maxY, ann.y + 16);
     }
   }
 
@@ -656,39 +768,33 @@ export function exportToSvgString(
         `<line x1="${ann.x.toFixed(2)}" y1="${(ann.y - 8).toFixed(2)}" x2="${ann.x.toFixed(2)}" y2="${(ann.y + 8).toFixed(2)}" stroke="${c}" stroke-width="2" stroke-linecap="round" />`
       );
     } else if (ann.type === 'text') {
+      const lines = ann.text.split('\n');
+      const tspans = lines
+        .map(
+          (ln, i) =>
+            `<tspan x="${ann.x.toFixed(2)}" dy="${i === 0 ? '0' : '19'}">${escapeXml(ln || ' ')}</tspan>`
+        )
+        .join('');
       annParts.push(
-        `<text x="${ann.x.toFixed(2)}" y="${(ann.y + 5).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="600" fill="${ann.color ?? '#1e293b'}">${escapeXml(ann.text)}</text>`
+        `<text x="${ann.x.toFixed(2)}" y="${(ann.y + 5).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="600" fill="${ann.color ?? '#1e293b'}">${tspans}</text>`
       );
     } else if (ann.type === 'arrow') {
       const c = ann.color ?? '#0f172a';
-      const dx = ann.x2 - ann.x1;
-      const dy = ann.y2 - ann.y1;
-      const len = Math.hypot(dx, dy) || 1;
-      const ux = dx / len;
-      const uy = dy / len;
-      const nx = -uy;
-      const ny = ux;
-      const tipX = ann.x2;
-      const tipY = ann.y2;
-      const baseX = tipX - ux * 10;
-      const baseY = tipY - uy * 10;
-      const p1 = `${tipX.toFixed(2)},${tipY.toFixed(2)}`;
-      const p2 = `${(baseX + nx * 4.5).toFixed(2)},${(baseY + ny * 4.5).toFixed(2)}`;
-      const p3 = `${(baseX - nx * 4.5).toFixed(2)},${(baseY - ny * 4.5).toFixed(2)}`;
+      const arrowData = computeArrowRenderData(ann.x1, ann.y1, ann.x2, ann.y2, ann.style ?? 'straight');
       annParts.push(
-        `<line x1="${ann.x1.toFixed(2)}" y1="${ann.y1.toFixed(2)}" x2="${(tipX - ux * 6).toFixed(2)}" y2="${(tipY - uy * 6).toFixed(2)}" stroke="${c}" stroke-width="2" stroke-linecap="round" />`,
-        `<polygon points="${p1} ${p2} ${p3}" fill="${c}" />`
+        `<path d="${arrowData.shaftPath}" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"${
+          arrowData.dashArray ? ` stroke-dasharray="${arrowData.dashArray}"` : ''
+        } />`,
+        `<polygon points="${arrowData.headPolygon}" fill="${c}" />`
       );
-      const midX = (ann.x1 + ann.x2) / 2;
-      const midY = (ann.y1 + ann.y2) / 2;
       if (ann.labelAbove) {
         annParts.push(
-          `<text x="${midX.toFixed(2)}" y="${(midY - 8).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">${escapeXml(ann.labelAbove)}</text>`
+          `<text x="${arrowData.labelX.toFixed(2)}" y="${(arrowData.labelY - 8).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">${escapeXml(ann.labelAbove)}</text>`
         );
       }
       if (ann.labelBelow) {
         annParts.push(
-          `<text x="${midX.toFixed(2)}" y="${(midY + 17).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">${escapeXml(ann.labelBelow)}</text>`
+          `<text x="${arrowData.labelX.toFixed(2)}" y="${(arrowData.labelY + 17).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">${escapeXml(ann.labelBelow)}</text>`
         );
       }
     }

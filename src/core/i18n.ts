@@ -53,6 +53,26 @@ export interface TranslationBundle {
   sectionEdit: string;
   sectionDraw: string;
   sectionReaction: string;
+  paletteExpandTitle: string;
+  paletteCollapseTitle: string;
+  paletteExpandShort: string;
+  paletteCollapseShort: string;
+  flyoutEdit: string;
+  flyoutEditHeader: string;
+  flyoutEditTitle: string;
+  editSelect: string;
+  editLasso: string;
+  editErase: string;
+  editText: string;
+  flyoutArrows: string;
+  flyoutArrowsHeader: string;
+  flyoutArrowsTitle: string;
+  arrowStraight: string;
+  arrowStraightHalf: string;
+  arrowDashed: string;
+  arrowDashedHalf: string;
+  arrowCurved: string;
+  arrowCurvedHalf: string;
   toolSelectTitle: string;
   toolLassoTitle: string;
   toolEraseTitle: string;
@@ -100,6 +120,10 @@ export interface TranslationBundle {
   rotateHandleTooltip: string;
   emptyHintTitle: string;
   emptyHintSub: string;
+  inlineTextHint: string;
+  rsShowBtn: string;
+  rsShowingBtn: string;
+  stereoCenterLabel: string;
   editorAtomFormulaTitle: string;
   editorArrowTitle: string;
   editorTextTitle: string;
@@ -267,11 +291,31 @@ export const I18N: Record<Language, TranslationBundle> = {
     sectionEdit: '편집',
     sectionDraw: '그리기',
     sectionReaction: '반응',
+    paletteExpandTitle: '모든 도구 버튼을 밖으로 펼쳐 보기',
+    paletteCollapseTitle: '클릭/드래그 플라이아웃 형식으로 접기',
+    paletteExpandShort: '펼치기',
+    paletteCollapseShort: '접기',
+    flyoutEdit: '편집',
+    flyoutEditHeader: '편집 도구 (Edit)',
+    flyoutEditTitle: '편집 — 누른 채로 드래그하거나 클릭하여 선택·지우개·텍스트 선택',
+    editSelect: '사각 선택 (V)',
+    editLasso: '자유형 선택 (Q)',
+    editErase: '지우개 (E)',
+    editText: '텍스트 (T)',
+    flyoutArrows: '화살표',
+    flyoutArrowsHeader: '화살표 (Arrows)',
+    flyoutArrowsTitle: '화살표 — 직선·점선·곡선 및 반화살표 선택',
+    arrowStraight: '직선 화살표',
+    arrowStraightHalf: '직선 반화살표',
+    arrowDashed: '점선 화살표',
+    arrowDashedHalf: '점선 반화살표',
+    arrowCurved: '곡선 화살표',
+    arrowCurvedHalf: '곡선 반화살표',
     toolSelectTitle: '사각 선택 / 이동 / 회전 (V · Shift+드래그로 추가·해제)',
     toolLassoTitle: '자유형 선택 / Lasso (Q · Shift+드래그로 추가·해제)',
     toolEraseTitle: '지우개 — 클릭 또는 드래그 삭제 (E / 우클릭 토글)',
     toolTextTitle: '텍스트 / 화학식 입력·수정 (T)',
-    toolArrowTitle: '반응 화살표 (→) — 클릭/드래그 배치, 텍스트 도구로 조건 편집',
+    toolArrowTitle: '화살표 — 클릭/드래그 배치, 텍스트 도구로 조건 편집',
     toolPlusTitle: '반응 플러스 (+)',
     flyoutBonds: '결합',
     flyoutBondsHeader: '결합 도구 (Bonds)',
@@ -312,6 +356,10 @@ export const I18N: Record<Language, TranslationBundle> = {
     rotateHandleTooltip: '드래그하여 선택 영역 회전 (Shift: 15° 스냅)',
     emptyHintTitle: '캔버스를 클릭하거나 드래그하여 구조를 그리세요',
     emptyHintSub: '결합선·고리 클릭 후 드래그로 각도 조절 · 우클릭: 지우개↔단일결합 · 지우개 드래그 연속 삭제',
+    inlineTextHint: 'Enter: 줄바꿈 · Esc / 바깥 클릭: 완료',
+    rsShowBtn: 'R/S',
+    rsShowingBtn: 'R/S',
+    stereoCenterLabel: '입체 표기',
     editorAtomFormulaTitle: '화학식 / 작용기 입력',
     editorArrowTitle: '반응 조건 편집 (화살표 위/아래)',
     editorTextTitle: '텍스트 주석 입력',
@@ -497,11 +545,31 @@ export const I18N: Record<Language, TranslationBundle> = {
     sectionEdit: 'Edit',
     sectionDraw: 'Draw',
     sectionReaction: 'React',
+    paletteExpandTitle: 'Expand all tool buttons onto the sidebar',
+    paletteCollapseTitle: 'Collapse back to click/drag flyout mode',
+    paletteExpandShort: 'Expand',
+    paletteCollapseShort: 'Flyout',
+    flyoutEdit: 'Edit',
+    flyoutEditHeader: 'Edit Tools',
+    flyoutEditTitle: 'Edit — press & drag or click to pick Select, Lasso, Eraser, Text',
+    editSelect: 'Box Select (V)',
+    editLasso: 'Lasso (Q)',
+    editErase: 'Eraser (E)',
+    editText: 'Text (T)',
+    flyoutArrows: 'Arrows',
+    flyoutArrowsHeader: 'Reaction & Mechanism Arrows',
+    flyoutArrowsTitle: 'Arrows — Straight, Dashed, Curved & Half-head variants',
+    arrowStraight: 'Straight',
+    arrowStraightHalf: 'Straight Half',
+    arrowDashed: 'Dashed',
+    arrowDashedHalf: 'Dashed Half',
+    arrowCurved: 'Curved (2e⁻)',
+    arrowCurvedHalf: 'Curved Half (1e⁻)',
     toolSelectTitle: 'Box Select / Move / Rotate (V · Shift+drag to add/toggle)',
     toolLassoTitle: 'Freehand Lasso Select (Q · Shift+drag to add/toggle)',
     toolEraseTitle: 'Eraser — click or drag to sweep-erase (E / Right-click)',
     toolTextTitle: 'Text / Formula Edit (T)',
-    toolArrowTitle: 'Reaction Arrow (→) — click/drag to place, click with Text tool to edit conditions',
+    toolArrowTitle: 'Arrow — click/drag to place, click with Text tool to edit conditions',
     toolPlusTitle: 'Reaction Plus (+)',
     flyoutBonds: 'Bonds',
     flyoutBondsHeader: 'Bond Tools',
@@ -542,6 +610,10 @@ export const I18N: Record<Language, TranslationBundle> = {
     rotateHandleTooltip: 'Drag to rotate selection (Shift: 15° snap)',
     emptyHintTitle: 'Click or drag on the canvas to draw a structure',
     emptyHintSub: 'Click-drag bonds/rings to rotate · Right-click: Eraser↔Single Bond · Drag-erase supported',
+    inlineTextHint: 'Enter: new line · Esc / click outside: done',
+    rsShowBtn: 'R/S',
+    rsShowingBtn: 'R/S',
+    stereoCenterLabel: 'Stereo',
     editorAtomFormulaTitle: 'Enter Chemical Formula / Group',
     editorArrowTitle: 'Edit Reaction Conditions (Above / Below)',
     editorTextTitle: 'Add Text Note',

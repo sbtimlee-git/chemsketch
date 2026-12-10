@@ -14,6 +14,8 @@ import { Language, MoleculeProperties } from '../core/types';
 interface PropertiesPanelProps {
   lang: Language;
   components: MoleculeComponentEntry[];
+  showStereoLabels: boolean;
+  onToggleStereoLabels: () => void;
   showChiralAsterisks: boolean;
   onToggleChiralAsterisks: () => void;
   onSelectComponent?: (atomIds: string[], bondIds: string[]) => void;
@@ -41,6 +43,8 @@ interface MoleculePropertyCardProps {
   title: string;
   properties: MoleculeProperties;
   isMulti: boolean;
+  showStereoLabels: boolean;
+  onToggleStereoLabels: () => void;
   showChiralAsterisks: boolean;
   onToggleChiralAsterisks: () => void;
   onFocusClick?: () => void;
@@ -51,6 +55,8 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
   title,
   properties,
   isMulti,
+  showStereoLabels,
+  onToggleStereoLabels,
   showChiralAsterisks,
   onToggleChiralAsterisks,
   onFocusClick,
@@ -201,6 +207,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
   const chiralCount = Object.keys(properties.stereo.atomStereo).length;
   const chiralCenterCount = properties.stereo.chiralAtomIds.length;
   const ezCount = Object.keys(properties.stereo.bondStereo).length;
+  const hasAnyStereo = chiralCenterCount > 0 || ezCount > 0;
 
   const updateRo5CursorPos = (e: React.MouseEvent<HTMLButtonElement>) => {
     const tipWidth = 236;
@@ -331,23 +338,43 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
         </div>
       </div>
 
-      {chiralCenterCount > 0 && (
+      {/* Consolidated Stereo & Chiral Center Controls (R/S + * toggles) */}
+      {hasAnyStereo && (
         <div className="chiral-center-bar">
           <div className="chiral-center-info">
             <span className="chiral-star-dot">*</span>
             <span>
-              <strong>{t.chiralCenterCount(chiralCenterCount)}</strong>
+              <strong>
+                {chiralCenterCount > 0
+                  ? t.chiralCenterCount(chiralCenterCount)
+                  : `${t.stereoCenterLabel} (E/Z: ${ezCount})`}
+              </strong>
             </span>
           </div>
-          <button
-            type="button"
-            className={`chiral-toggle-btn ${showChiralAsterisks ? 'active' : ''}`}
-            onClick={onToggleChiralAsterisks}
-            aria-pressed={showChiralAsterisks}
-            title={t.chiralToggleTooltip}
-          >
-            {showChiralAsterisks ? t.chiralShowingBtn : t.chiralShowBtn}
-          </button>
+          <div className="stereo-toggle-group">
+            <button
+              type="button"
+              data-rs-toggle
+              className={`rs-toggle-btn ${showStereoLabels ? 'active' : ''}`}
+              onClick={onToggleStereoLabels}
+              aria-pressed={showStereoLabels}
+              title={t.rsToggleTitle}
+            >
+              {showStereoLabels ? t.rsShowingBtn : t.rsShowBtn}
+            </button>
+            {chiralCenterCount > 0 && (
+              <button
+                type="button"
+                data-chiral-toggle
+                className={`chiral-toggle-btn ${showChiralAsterisks ? 'active' : ''}`}
+                onClick={onToggleChiralAsterisks}
+                aria-pressed={showChiralAsterisks}
+                title={t.chiralToggleTooltip}
+              >
+                {showChiralAsterisks ? t.chiralShowingBtn : t.chiralShowBtn}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -396,52 +423,40 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
         </div>
       )}
 
-      {/* Isomeric SMILES */}
+      {/* Isomeric SMILES (rounded pill with left copy icon) */}
       <div className="smiles-box">
         <div className="smiles-header">
           <span>Isomeric SMILES</span>
+        </div>
+        {properties.smiles ? (
           <button
             type="button"
-            className="mini-btn"
+            data-smiles-pill
+            className="copy-pill-btn mono"
             onClick={handleCopySmiles}
-            disabled={!properties.smiles}
+            title={copiedSmiles ? t.copiedShort : t.copyShort}
           >
-            {copiedSmiles ? <Check size={12} /> : <Copy size={12} />}
-            {copiedSmiles ? t.copiedShort : t.copyShort}
+            <span className="copy-pill-icon">
+              {copiedSmiles ? <Check size={12} /> : <Copy size={12} />}
+            </span>
+            <span className="copy-pill-text">{properties.smiles}</span>
           </button>
-        </div>
-        <div className="smiles-text" title={properties.smiles}>
-          {properties.smiles || (lang === 'ko' ? '구조를 그리면 입체 SMILES가 자동 생성됩니다.' : 'Draw a structure to auto-generate Isomeric SMILES.')}
-        </div>
+        ) : (
+          <div className="iupac-muted">
+            {lang === 'ko'
+              ? '구조를 그리면 입체 SMILES가 자동 생성됩니다.'
+              : 'Draw a structure to auto-generate Isomeric SMILES.'}
+          </div>
+        )}
       </div>
 
-      {/* IUPAC Name & CAS Number Lookup */}
+      {/* IUPAC Name (rounded pill with left copy icon) & CAS Number Search button below */}
       <div className="iupac-box">
         <div className="smiles-header">
           <span>
             IUPAC Name
             {iupacResult?.source && <span className="source-tag">{iupacResult.source}</span>}
           </span>
-          <div className="iupac-actions">
-            <button
-              type="button"
-              className="mini-btn"
-              onClick={handleCopyIupac}
-              disabled={!iupacResult?.iupacName}
-            >
-              {copiedIupac ? <Check size={11} /> : <Copy size={11} />}
-              {copiedIupac ? t.copiedShort : t.copyShort}
-            </button>
-            <button
-              type="button"
-              className="mini-btn primary-mini"
-              onClick={handleSearchCas}
-              disabled={!iupacResult?.iupacName || casLoading}
-            >
-              {casLoading ? <Loader2 size={11} className="spin" /> : <Search size={11} />}
-              {casLoading ? t.iupacSearching : t.iupacSearchCas}
-            </button>
-          </div>
         </div>
 
         <div className="iupac-text">
@@ -450,12 +465,37 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
               <Loader2 size={12} className="spin" /> {t.iupacGenerating}
             </span>
           ) : iupacResult ? (
-            iupacResult.iupacName
+            <button
+              type="button"
+              data-iupac-pill
+              className="copy-pill-btn"
+              onClick={handleCopyIupac}
+              title={copiedIupac ? t.copiedShort : t.copyShort}
+            >
+              <span className="copy-pill-icon">
+                {copiedIupac ? <Check size={12} /> : <Copy size={12} />}
+              </span>
+              <span className="copy-pill-text">{iupacResult.iupacName}</span>
+            </button>
           ) : iupacError ? (
             <span className="iupac-muted">{t.iupacCannotGenerate}</span>
           ) : (
             <span className="iupac-muted">{t.iupacEmptyPlaceholder}</span>
           )}
+        </div>
+
+        {/* CAS Search button relocated cleanly below IUPAC Name result */}
+        <div className="iupac-cas-footer">
+          <button
+            type="button"
+            data-cas-search-btn
+            className="mini-btn primary-mini cas-search-full-btn"
+            onClick={handleSearchCas}
+            disabled={!iupacResult?.iupacName || casLoading}
+          >
+            {casLoading ? <Loader2 size={11} className="spin" /> : <Search size={11} />}
+            {casLoading ? t.iupacSearching : t.iupacSearchCas}
+          </button>
         </div>
 
         {casError && <div className="cas-note">{casError}</div>}
@@ -511,6 +551,8 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
 export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   lang,
   components,
+  showStereoLabels,
+  onToggleStereoLabels,
   showChiralAsterisks,
   onToggleChiralAsterisks,
   onSelectComponent,
@@ -535,6 +577,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           title={t.propsTitle}
           properties={EMPTY_PROPS}
           isMulti={false}
+          showStereoLabels={showStereoLabels}
+          onToggleStereoLabels={onToggleStereoLabels}
           showChiralAsterisks={showChiralAsterisks}
           onToggleChiralAsterisks={onToggleChiralAsterisks}
         />
@@ -546,6 +590,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             title={isMulti ? t.molCardTitle(entry.index) : t.propsTitle}
             properties={entry.properties}
             isMulti={isMulti}
+            showStereoLabels={showStereoLabels}
+            onToggleStereoLabels={onToggleStereoLabels}
             showChiralAsterisks={showChiralAsterisks}
             onToggleChiralAsterisks={onToggleChiralAsterisks}
             onFocusClick={

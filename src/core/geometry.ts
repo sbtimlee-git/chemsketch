@@ -122,6 +122,35 @@ export function estimateAnnotationTextWidth(text: string): number {
   return Math.max(32, w + 14);
 }
 
+export function estimateMultilineTextBounds(text: string): { width: number; height: number; lines: string[]; lineHeight: number } {
+  const lines = text.split('\n');
+  const lineHeight = 19;
+  let maxW = 32;
+  for (const ln of lines) {
+    maxW = Math.max(maxW, estimateAnnotationTextWidth(ln));
+  }
+  return {
+    width: maxW,
+    height: Math.max(22, lines.length * lineHeight + 6),
+    lines,
+    lineHeight,
+  };
+}
+
+export function computeCurvedArrowControlPoint(x1: number, y1: number, x2: number, y2: number): Point {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  // Normal pointing "upward" (left-hand normal of left->right vector in SVG Y-down coords)
+  const nx = dy / len;
+  const ny = -dx / len;
+  const bow = Math.min(54, Math.max(20, len * 0.32));
+  return {
+    x: (x1 + x2) / 2 + nx * bow,
+    y: (y1 + y2) / 2 + ny * bow,
+  };
+}
+
 export function findNearestAnnotation(
   p: Point,
   annotations: CanvasAnnotation[] | undefined
@@ -132,15 +161,44 @@ export function findNearestAnnotation(
     if (ann.type === 'plus') {
       if (dist(p, { x: ann.x, y: ann.y }) <= 16) return ann;
     } else if (ann.type === 'text') {
-      const estW = estimateAnnotationTextWidth(ann.text);
-      if (Math.abs(p.x - ann.x) <= estW / 2 + 8 && Math.abs(p.y - ann.y) <= 18) return ann;
-    } else if (ann.type === 'arrow') {
-      const d = distanceToSegment(p, { x: ann.x1, y: ann.y1 }, { x: ann.x2, y: ann.y2 });
-      if (d <= 14) return ann;
-      // Also allow hitting above/below condition labels
-      const mid = { x: (ann.x1 + ann.x2) / 2, y: (ann.y1 + ann.y2) / 2 };
-      if ((ann.labelAbove || ann.labelBelow) && Math.abs(p.x - mid.x) <= 44 && Math.abs(p.y - mid.y) <= 26) {
+      const { width, height } = estimateMultilineTextBounds(ann.text);
+      const topY = ann.y - 14;
+      const bottomY = topY + height + 6;
+      if (Math.abs(p.x - ann.x) <= width / 2 + 10 && p.y >= topY - 4 && p.y <= bottomY) {
         return ann;
+      }
+    } else if (ann.type === 'arrow') {
+      const isCurved = ann.style === 'curved' || ann.style === 'curved-half';
+      if (isCurved) {
+        const ctrl = computeCurvedArrowControlPoint(ann.x1, ann.y1, ann.x2, ann.y2);
+        let minD = Infinity;
+        let prev: Point = { x: ann.x1, y: ann.y1 };
+        const steps = 12;
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps;
+          const omt = 1 - t;
+          const pt: Point = {
+            x: omt * omt * ann.x1 + 2 * omt * t * ctrl.x + t * t * ann.x2,
+            y: omt * omt * ann.y1 + 2 * omt * t * ctrl.y + t * t * ann.y2,
+          };
+          minD = Math.min(minD, distanceToSegment(p, prev, pt));
+          prev = pt;
+        }
+        if (minD <= 14) return ann;
+        const apex: Point = {
+          x: 0.25 * ann.x1 + 0.5 * ctrl.x + 0.25 * ann.x2,
+          y: 0.25 * ann.y1 + 0.5 * ctrl.y + 0.25 * ann.y2,
+        };
+        if ((ann.labelAbove || ann.labelBelow) && Math.abs(p.x - apex.x) <= 46 && Math.abs(p.y - apex.y) <= 28) {
+          return ann;
+        }
+      } else {
+        const d = distanceToSegment(p, { x: ann.x1, y: ann.y1 }, { x: ann.x2, y: ann.y2 });
+        if (d <= 14) return ann;
+        const mid = { x: (ann.x1 + ann.x2) / 2, y: (ann.y1 + ann.y2) / 2 };
+        if ((ann.labelAbove || ann.labelBelow) && Math.abs(p.x - mid.x) <= 44 && Math.abs(p.y - mid.y) <= 26) {
+          return ann;
+        }
       }
     }
   }

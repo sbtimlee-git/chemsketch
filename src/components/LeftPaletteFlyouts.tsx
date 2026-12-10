@@ -1,23 +1,41 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Expand } from 'lucide-react';
+import {
+  Eraser,
+  Expand,
+  LayoutGrid,
+  MousePointer2,
+  PanelLeftClose,
+  Type,
+} from 'lucide-react';
 import { getElementInfo, QUICK_ELEMENTS } from '../core/elements';
 import { FUNCTIONAL_GROUP_LIST, FUNCTIONAL_GROUPS } from '../core/functionalGroups';
 import { MEDCHEM_SCAFFOLD_LIST, RING_TEMPLATES } from '../core/geometry';
 import { I18N } from '../core/i18n';
-import { CoreRingTemplateId, Language, MedChemScaffoldId, RingTemplateId, ToolType } from '../core/types';
 import {
+  ArrowStyle,
+  CoreRingTemplateId,
+  Language,
+  MedChemScaffoldId,
+  RingTemplateId,
+  ToolType,
+} from '../core/types';
+import {
+  ArrowStyleIcon,
   BondDashIcon,
   BondDoubleIcon,
   BondSingleIcon,
   BondTripleIcon,
   BondWedgeIcon,
   ChainIcon,
+  LassoIcon,
   RingIcon,
   SymbolIcon,
   SymbolToolId,
 } from './ToolIcons';
 
-type FlyoutKind = 'bonds' | 'symbols' | 'atoms' | 'groups' | 'rings' | 'scaffolds';
+type FlyoutKind = 'edit' | 'bonds' | 'symbols' | 'atoms' | 'groups' | 'rings' | 'scaffolds' | 'arrows';
+
+export type EditToolId = 'select' | 'lasso' | 'erase' | 'text';
 
 export type BondToolId =
   | 'bond-single'
@@ -26,6 +44,8 @@ export type BondToolId =
   | 'chain'
   | 'bond-wedge'
   | 'bond-dash';
+
+const EDIT_TOOLS: EditToolId[] = ['select', 'lasso', 'erase', 'text'];
 
 const BOND_TOOLS: BondToolId[] = [
   'bond-single',
@@ -45,6 +65,15 @@ const SYMBOL_TOOLS: SymbolToolId[] = [
   'chiral-mark',
 ];
 
+const ARROW_STYLES: ArrowStyle[] = [
+  'straight',
+  'straight-half',
+  'dashed',
+  'dashed-half',
+  'curved',
+  'curved-half',
+];
+
 const CORE_RING_LIST: CoreRingTemplateId[] = [
   'cyclopropane',
   'cyclobutane',
@@ -59,20 +88,40 @@ const CORE_RING_LIST: CoreRingTemplateId[] = [
 
 interface LeftPaletteFlyoutsProps {
   lang: Language;
+  paletteExpanded: boolean;
+  onTogglePaletteExpanded: () => void;
   activeTool: ToolType;
+  selectedEditTool: EditToolId;
   selectedBondTool: BondToolId;
   selectedSymbolTool: SymbolToolId;
+  selectedArrowStyle: ArrowStyle;
   selectedElement: string;
   selectedGroup: string;
   selectedRing: RingTemplateId;
   hasSuperatoms: boolean;
+  onSelectEditTool: (tool: EditToolId) => void;
   onSelectBondTool: (tool: BondToolId) => void;
   onSelectSymbolTool: (tool: SymbolToolId) => void;
+  onSelectArrowStyle: (style: ArrowStyle) => void;
+  onSelectPlusTool: () => void;
   onSelectElement: (el: string) => void;
   onSelectGroup: (groupId: string) => void;
   onSelectRing: (ringId: RingTemplateId) => void;
   onSelectScaffold: (ringId: RingTemplateId) => void;
   onExpandAllGroups: () => void;
+}
+
+function renderEditIcon(id: EditToolId) {
+  switch (id) {
+    case 'select':
+      return <MousePointer2 size={16} />;
+    case 'lasso':
+      return <LassoIcon />;
+    case 'erase':
+      return <Eraser size={16} />;
+    case 'text':
+      return <Type size={15} />;
+  }
 }
 
 function renderBondIcon(id: BondToolId) {
@@ -94,15 +143,22 @@ function renderBondIcon(id: BondToolId) {
 
 export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
   lang,
+  paletteExpanded,
+  onTogglePaletteExpanded,
   activeTool,
+  selectedEditTool,
   selectedBondTool,
   selectedSymbolTool,
+  selectedArrowStyle,
   selectedElement,
   selectedGroup,
   selectedRing,
   hasSuperatoms,
+  onSelectEditTool,
   onSelectBondTool,
   onSelectSymbolTool,
+  onSelectArrowStyle,
+  onSelectPlusTool,
   onSelectElement,
   onSelectGroup,
   onSelectRing,
@@ -131,6 +187,19 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
   const lastScaffold: MedChemScaffoldId = (MEDCHEM_SCAFFOLD_LIST as string[]).includes(selectedRing)
     ? (selectedRing as MedChemScaffoldId)
     : 'indole';
+
+  const editLabel = (id: EditToolId): string => {
+    switch (id) {
+      case 'select':
+        return t.editSelect;
+      case 'lasso':
+        return t.editLasso;
+      case 'erase':
+        return t.editErase;
+      case 'text':
+        return t.editText;
+    }
+  };
 
   const bondLabel = (id: BondToolId): string => {
     switch (id) {
@@ -166,8 +235,27 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
     }
   };
 
+  const arrowLabel = (id: ArrowStyle): string => {
+    switch (id) {
+      case 'straight':
+        return t.arrowStraight;
+      case 'straight-half':
+        return t.arrowStraightHalf;
+      case 'dashed':
+        return t.arrowDashed;
+      case 'dashed-half':
+        return t.arrowDashedHalf;
+      case 'curved':
+        return t.arrowCurved;
+      case 'curved-half':
+        return t.arrowCurvedHalf;
+    }
+  };
+
   const activateToolOnly = (kind: FlyoutKind, value: string) => {
-    if (kind === 'bonds') {
+    if (kind === 'edit') {
+      onSelectEditTool(value as EditToolId);
+    } else if (kind === 'bonds') {
       onSelectBondTool(value as BondToolId);
     } else if (kind === 'symbols') {
       onSelectSymbolTool(value as SymbolToolId);
@@ -177,8 +265,10 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
       onSelectGroup(value);
     } else if (kind === 'rings') {
       onSelectRing(value as RingTemplateId);
-    } else {
+    } else if (kind === 'scaffolds') {
       onSelectScaffold(value as RingTemplateId);
+    } else if (kind === 'arrows') {
+      onSelectArrowStyle(value as ArrowStyle);
     }
   };
 
@@ -298,12 +388,14 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
     };
 
     // Immediately activate the currently displayed tool on press
-    if (kind === 'bonds') onSelectBondTool(selectedBondTool);
+    if (kind === 'edit') onSelectEditTool(selectedEditTool);
+    else if (kind === 'bonds') onSelectBondTool(selectedBondTool);
     else if (kind === 'symbols') onSelectSymbolTool(selectedSymbolTool);
     else if (kind === 'atoms') onSelectElement(selectedElement);
     else if (kind === 'groups') onSelectGroup(selectedGroup);
     else if (kind === 'rings') onSelectRing(lastCoreRing);
-    else onSelectScaffold(lastScaffold);
+    else if (kind === 'scaffolds') onSelectScaffold(lastScaffold);
+    else if (kind === 'arrows') onSelectArrowStyle(selectedArrowStyle);
   };
 
   const handleItemPointerEnter = (val: string) => {
@@ -321,6 +413,7 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
     }
   };
 
+  const isEditActive = (EDIT_TOOLS as ToolType[]).includes(activeTool);
   const isBondActive = (BOND_TOOLS as ToolType[]).includes(activeTool);
   const isSymbolActive = (SYMBOL_TOOLS as ToolType[]).includes(activeTool);
   const isCoreRingActive =
@@ -330,100 +423,361 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
   const currentElInfo = getElementInfo(selectedElement);
   const currentGroupDef = FUNCTIONAL_GROUPS[selectedGroup];
 
+  // EXPANDED MODE: Show all tool buttons directly on the left sidebar
+  if (paletteExpanded) {
+    return (
+      <aside className="left-toolbar is-expanded">
+        <button
+          type="button"
+          data-palette-mode-toggle
+          className="palette-mode-btn"
+          onClick={() => {
+            setOpenKind(null);
+            onTogglePaletteExpanded();
+          }}
+          title={t.paletteCollapseTitle}
+        >
+          <PanelLeftClose size={13} />
+          <span>{t.paletteCollapseShort}</span>
+        </button>
+
+        {/* Edit */}
+        <div className="tool-section">
+          <div className="tool-section-label">{t.sectionEdit}</div>
+          <div className="tool-grid-4">
+            {EDIT_TOOLS.map((eid) => (
+              <button
+                key={eid}
+                type="button"
+                data-tool-btn={eid}
+                className={`pal-btn ${activeTool === eid ? 'active' : ''}`}
+                onClick={() => onSelectEditTool(eid)}
+                title={editLabel(eid)}
+              >
+                {renderEditIcon(eid)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Bonds */}
+        <div className="tool-section">
+          <div className="tool-section-label">{t.flyoutBonds}</div>
+          <div className="tool-grid-3">
+            {BOND_TOOLS.map((bid) => (
+              <button
+                key={bid}
+                type="button"
+                className={`pal-btn ${activeTool === bid ? 'active' : ''}`}
+                onClick={() => onSelectBondTool(bid)}
+                title={bondLabel(bid)}
+              >
+                {renderBondIcon(bid)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Symbols */}
+        <div className="tool-section">
+          <div className="tool-section-label">{t.flyoutSymbols}</div>
+          <div className="tool-grid-3">
+            {SYMBOL_TOOLS.map((sid) => (
+              <button
+                key={sid}
+                type="button"
+                className={`pal-btn ${activeTool === sid ? 'active' : ''}`}
+                onClick={() => onSelectSymbolTool(sid)}
+                title={symbolLabel(sid)}
+              >
+                <SymbolIcon id={sid} />
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Atoms */}
+        <div className="tool-section">
+          <div className="tool-section-label">{t.flyoutAtoms}</div>
+          <div className="expanded-atom-grid">
+            {QUICK_ELEMENTS.map((el) => {
+              const info = getElementInfo(el);
+              const active = activeTool === 'atom' && selectedElement === el;
+              return (
+                <button
+                  key={el}
+                  type="button"
+                  className={`atom-btn atom-btn-sm ${active ? 'active' : ''}`}
+                  style={{ '--atom-color': info.cpkColor } as React.CSSProperties}
+                  onClick={() => onSelectElement(el)}
+                  title={`${info.name} (${el})`}
+                >
+                  <span className="atom-symbol">{el}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Functional Groups */}
+        <div className="tool-section">
+          <div className="tool-section-label-row">
+            <span>{t.flyoutGroups}</span>
+            {hasSuperatoms && (
+              <button
+                type="button"
+                className="mini-icon-link"
+                onClick={onExpandAllGroups}
+                title={t.expandAllGroupsTitle}
+              >
+                <Expand size={10} />
+              </button>
+            )}
+          </div>
+          <div className="expanded-group-grid">
+            {FUNCTIONAL_GROUP_LIST.map((grp) => {
+              const active = activeTool === 'group' && selectedGroup === grp.id;
+              return (
+                <button
+                  key={grp.id}
+                  type="button"
+                  className={`group-btn group-btn-sm ${active ? 'active' : ''}`}
+                  onClick={() => onSelectGroup(grp.id)}
+                  title={grp.description}
+                >
+                  {grp.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Core Rings */}
+        <div className="tool-section">
+          <div className="tool-section-label">{t.flyoutRings}</div>
+          <div className="tool-grid-3">
+            {CORE_RING_LIST.map((rid) => {
+              const info = RING_TEMPLATES[rid];
+              const active = activeTool === 'ring' && selectedRing === rid;
+              return (
+                <button
+                  key={rid}
+                  type="button"
+                  className={`pal-btn ${active ? 'active' : ''}`}
+                  onClick={() => onSelectRing(rid)}
+                  title={info.label}
+                >
+                  <RingIcon id={rid} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* MedChem Scaffolds */}
+        <div className="tool-section">
+          <div className="tool-section-label">{t.flyoutScaffolds}</div>
+          <div className="tool-grid-3">
+            {MEDCHEM_SCAFFOLD_LIST.map((sid) => {
+              const info = RING_TEMPLATES[sid];
+              const active = activeTool === 'ring' && selectedRing === sid;
+              return (
+                <button
+                  key={sid}
+                  type="button"
+                  className={`pal-btn ${active ? 'active' : ''}`}
+                  onClick={() => onSelectScaffold(sid)}
+                  title={info.label}
+                >
+                  <RingIcon id={sid} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Reaction Arrows (6 styles) + Plus */}
+        <div className="tool-section">
+          <div className="tool-section-label">{t.sectionReaction}</div>
+          <div className="tool-grid-3">
+            {ARROW_STYLES.map((st) => (
+              <button
+                key={st}
+                type="button"
+                data-arrow-style-btn={st}
+                className={`pal-btn ${activeTool === 'arrow' && selectedArrowStyle === st ? 'active' : ''}`}
+                onClick={() => onSelectArrowStyle(st)}
+                title={arrowLabel(st)}
+              >
+                <ArrowStyleIcon styleId={st} />
+              </button>
+            ))}
+            <button
+              type="button"
+              className={`pal-btn ${activeTool === 'plus' ? 'active' : ''}`}
+              onClick={onSelectPlusTool}
+              title={t.toolPlusTitle}
+            >
+              <span style={{ fontWeight: 700, fontSize: 16 }}>+</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  // COMPACT FLYOUT MODE (DEFAULT): Unified click/drag flyouts for Edit, Draw (6), and Reaction Arrows
   return (
-    <div className="tool-section" ref={containerRef}>
-      <div className="tool-section-label">{t.sectionDraw}</div>
-      <div className="flyout-triggers">
-        {/* 1. Bonds Flyout Trigger */}
-        <button
-          type="button"
-          data-flyout-trigger="bonds"
-          className={`flyout-trigger-btn ${isBondActive ? 'active' : ''} ${openKind === 'bonds' ? 'is-open' : ''}`}
-          onPointerDown={(e) => handleTriggerPointerDown('bonds', e)}
-          title={t.flyoutBondsTitle}
-        >
-          <span className="flyout-main-glyph">{renderBondIcon(selectedBondTool)}</span>
-          <span className="flyout-sub-label">{t.flyoutBonds}</span>
-          <span className="flyout-corner" />
-        </button>
+    <aside className="left-toolbar" ref={containerRef}>
+      <button
+        type="button"
+        data-palette-mode-toggle
+        className="palette-mode-btn"
+        onClick={() => {
+          setOpenKind(null);
+          onTogglePaletteExpanded();
+        }}
+        title={t.paletteExpandTitle}
+      >
+        <LayoutGrid size={12} />
+        <span>{t.paletteExpandShort}</span>
+      </button>
 
-        {/* 2. Symbols Flyout Trigger (Charges, Circled Charges, Radical, Chiral *) */}
-        <button
-          type="button"
-          data-flyout-trigger="symbols"
-          className={`flyout-trigger-btn ${isSymbolActive ? 'active' : ''} ${openKind === 'symbols' ? 'is-open' : ''}`}
-          onPointerDown={(e) => handleTriggerPointerDown('symbols', e)}
-          title={t.flyoutSymbolsTitle}
-        >
-          <span className="flyout-main-glyph">
-            <SymbolIcon id={selectedSymbolTool} />
-          </span>
-          <span className="flyout-sub-label">{t.flyoutSymbols}</span>
-          <span className="flyout-corner" />
-        </button>
-
-        {/* 3. Atoms Flyout Trigger */}
-        <button
-          type="button"
-          data-flyout-trigger="atoms"
-          className={`flyout-trigger-btn ${activeTool === 'atom' ? 'active' : ''} ${openKind === 'atoms' ? 'is-open' : ''}`}
-          onPointerDown={(e) => handleTriggerPointerDown('atoms', e)}
-          title={t.flyoutAtomsTitle}
-        >
-          <span
-            className="flyout-main-glyph"
-            style={{ color: activeTool === 'atom' ? '#ffffff' : currentElInfo.cpkColor }}
+      {/* 1. Edit Flyout */}
+      <div className="tool-section">
+        <div className="tool-section-label">{t.sectionEdit}</div>
+        <div className="flyout-triggers">
+          <button
+            type="button"
+            data-flyout-trigger="edit"
+            className={`flyout-trigger-btn ${isEditActive ? 'active' : ''} ${openKind === 'edit' ? 'is-open' : ''}`}
+            onPointerDown={(e) => handleTriggerPointerDown('edit', e)}
+            title={t.flyoutEditTitle}
           >
-            {selectedElement}
-          </span>
-          <span className="flyout-sub-label">{t.flyoutAtoms}</span>
-          <span className="flyout-corner" />
-        </button>
+            <span className="flyout-main-glyph">{renderEditIcon(selectedEditTool)}</span>
+            <span className="flyout-sub-label">{t.flyoutEdit}</span>
+            <span className="flyout-corner" />
+          </button>
+        </div>
+      </div>
 
-        {/* 4. Functional Groups Flyout Trigger */}
-        <button
-          type="button"
-          data-flyout-trigger="groups"
-          className={`flyout-trigger-btn ${activeTool === 'group' ? 'active' : ''} ${openKind === 'groups' ? 'is-open' : ''}`}
-          onPointerDown={(e) => handleTriggerPointerDown('groups', e)}
-          title={t.flyoutGroupsTitle}
-        >
-          <span className="flyout-main-glyph flyout-group-glyph">
-            {currentGroupDef?.label ?? selectedGroup}
-          </span>
-          <span className="flyout-sub-label">{t.flyoutGroups}</span>
-          <span className="flyout-corner" />
-        </button>
+      {/* 2. Draw Flyouts (6 unified categories) */}
+      <div className="tool-section">
+        <div className="tool-section-label">{t.sectionDraw}</div>
+        <div className="flyout-triggers">
+          <button
+            type="button"
+            data-flyout-trigger="bonds"
+            className={`flyout-trigger-btn ${isBondActive ? 'active' : ''} ${openKind === 'bonds' ? 'is-open' : ''}`}
+            onPointerDown={(e) => handleTriggerPointerDown('bonds', e)}
+            title={t.flyoutBondsTitle}
+          >
+            <span className="flyout-main-glyph">{renderBondIcon(selectedBondTool)}</span>
+            <span className="flyout-sub-label">{t.flyoutBonds}</span>
+            <span className="flyout-corner" />
+          </button>
 
-        {/* 5. Core Rings Flyout Trigger */}
-        <button
-          type="button"
-          data-flyout-trigger="rings"
-          className={`flyout-trigger-btn ${isCoreRingActive ? 'active' : ''} ${openKind === 'rings' ? 'is-open' : ''}`}
-          onPointerDown={(e) => handleTriggerPointerDown('rings', e)}
-          title={t.flyoutRingsTitle}
-        >
-          <span className="flyout-main-glyph">
-            <RingIcon id={lastCoreRing} />
-          </span>
-          <span className="flyout-sub-label">{t.flyoutRings}</span>
-          <span className="flyout-corner" />
-        </button>
+          <button
+            type="button"
+            data-flyout-trigger="symbols"
+            className={`flyout-trigger-btn ${isSymbolActive ? 'active' : ''} ${openKind === 'symbols' ? 'is-open' : ''}`}
+            onPointerDown={(e) => handleTriggerPointerDown('symbols', e)}
+            title={t.flyoutSymbolsTitle}
+          >
+            <span className="flyout-main-glyph">
+              <SymbolIcon id={selectedSymbolTool} />
+            </span>
+            <span className="flyout-sub-label">{t.flyoutSymbols}</span>
+            <span className="flyout-corner" />
+          </button>
 
-        {/* 6. MedChem Heterocycle Scaffolds Flyout Trigger */}
-        <button
-          type="button"
-          data-flyout-trigger="scaffolds"
-          className={`flyout-trigger-btn ${isScaffoldActive ? 'active' : ''} ${openKind === 'scaffolds' ? 'is-open' : ''}`}
-          onPointerDown={(e) => handleTriggerPointerDown('scaffolds', e)}
-          title={t.flyoutScaffoldsTitle}
-        >
-          <span className="flyout-main-glyph">
-            <RingIcon id={lastScaffold} />
-          </span>
-          <span className="flyout-sub-label">{t.flyoutScaffolds}</span>
-          <span className="flyout-corner" />
-        </button>
+          <button
+            type="button"
+            data-flyout-trigger="atoms"
+            className={`flyout-trigger-btn ${activeTool === 'atom' ? 'active' : ''} ${openKind === 'atoms' ? 'is-open' : ''}`}
+            onPointerDown={(e) => handleTriggerPointerDown('atoms', e)}
+            title={t.flyoutAtomsTitle}
+          >
+            <span
+              className="flyout-main-glyph"
+              style={{ color: activeTool === 'atom' ? '#ffffff' : currentElInfo.cpkColor }}
+            >
+              {selectedElement}
+            </span>
+            <span className="flyout-sub-label">{t.flyoutAtoms}</span>
+            <span className="flyout-corner" />
+          </button>
+
+          <button
+            type="button"
+            data-flyout-trigger="groups"
+            className={`flyout-trigger-btn ${activeTool === 'group' ? 'active' : ''} ${openKind === 'groups' ? 'is-open' : ''}`}
+            onPointerDown={(e) => handleTriggerPointerDown('groups', e)}
+            title={t.flyoutGroupsTitle}
+          >
+            <span className="flyout-main-glyph flyout-group-glyph">
+              {currentGroupDef?.label ?? selectedGroup}
+            </span>
+            <span className="flyout-sub-label">{t.flyoutGroups}</span>
+            <span className="flyout-corner" />
+          </button>
+
+          <button
+            type="button"
+            data-flyout-trigger="rings"
+            className={`flyout-trigger-btn ${isCoreRingActive ? 'active' : ''} ${openKind === 'rings' ? 'is-open' : ''}`}
+            onPointerDown={(e) => handleTriggerPointerDown('rings', e)}
+            title={t.flyoutRingsTitle}
+          >
+            <span className="flyout-main-glyph">
+              <RingIcon id={lastCoreRing} />
+            </span>
+            <span className="flyout-sub-label">{t.flyoutRings}</span>
+            <span className="flyout-corner" />
+          </button>
+
+          <button
+            type="button"
+            data-flyout-trigger="scaffolds"
+            className={`flyout-trigger-btn ${isScaffoldActive ? 'active' : ''} ${openKind === 'scaffolds' ? 'is-open' : ''}`}
+            onPointerDown={(e) => handleTriggerPointerDown('scaffolds', e)}
+            title={t.flyoutScaffoldsTitle}
+          >
+            <span className="flyout-main-glyph">
+              <RingIcon id={lastScaffold} />
+            </span>
+            <span className="flyout-sub-label">{t.flyoutScaffolds}</span>
+            <span className="flyout-corner" />
+          </button>
+        </div>
+      </div>
+
+      {/* 3. Reaction Section: Arrows Flyout (6 styles) + Plus */}
+      <div className="tool-section">
+        <div className="tool-section-label">{t.sectionReaction}</div>
+        <div className="flyout-triggers">
+          <button
+            type="button"
+            data-flyout-trigger="arrows"
+            className={`flyout-trigger-btn ${activeTool === 'arrow' ? 'active' : ''} ${openKind === 'arrows' ? 'is-open' : ''}`}
+            onPointerDown={(e) => handleTriggerPointerDown('arrows', e)}
+            title={t.flyoutArrowsTitle}
+          >
+            <span className="flyout-main-glyph">
+              <ArrowStyleIcon styleId={selectedArrowStyle} />
+            </span>
+            <span className="flyout-sub-label">{t.flyoutArrows}</span>
+            <span className="flyout-corner" />
+          </button>
+          <button
+            type="button"
+            className={`pal-btn pal-btn-full ${activeTool === 'plus' ? 'active' : ''}`}
+            onClick={onSelectPlusTool}
+            title={t.toolPlusTitle}
+          >
+            <span style={{ fontWeight: 700, fontSize: 16 }}>+</span>
+          </button>
+        </div>
       </div>
 
       {/* Floating Flyout Popover anchored right beside left toolbar */}
@@ -433,6 +787,37 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
           className={`left-flyout-popover ${isDragging ? 'is-dragging' : ''}`}
           style={{ top: `${flyoutTop}px` }}
         >
+          {openKind === 'edit' && (
+            <>
+              <div className="flyout-header">
+                <span>{t.flyoutEditHeader}</span>
+                <span className="hint-chip">{t.dragAndReleaseHint}</span>
+              </div>
+              <div className="scaffold-grid">
+                {EDIT_TOOLS.map((eid) => {
+                  const active = activeTool === eid;
+                  const dragHov = dragHoverVal === eid;
+                  return (
+                    <button
+                      key={eid}
+                      type="button"
+                      data-flyout-val={eid}
+                      data-tool-btn={eid}
+                      className={`scaffold-btn ${active ? 'active' : ''} ${dragHov ? 'drag-hover' : ''}`}
+                      onPointerEnter={() => handleItemPointerEnter(eid)}
+                      onPointerLeave={() => handleItemPointerLeave(eid)}
+                      onClick={() => commitSelection('edit', eid)}
+                      title={editLabel(eid)}
+                    >
+                      {renderEditIcon(eid)}
+                      <span>{editLabel(eid)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
           {openKind === 'bonds' && (
             <>
               <div className="flyout-header">
@@ -629,8 +1014,39 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
               </div>
             </>
           )}
+
+          {openKind === 'arrows' && (
+            <>
+              <div className="flyout-header">
+                <span>{t.flyoutArrowsHeader}</span>
+                <span className="hint-chip">{t.dragAndReleaseHint}</span>
+              </div>
+              <div className="scaffold-grid">
+                {ARROW_STYLES.map((st) => {
+                  const active = activeTool === 'arrow' && selectedArrowStyle === st;
+                  const dragHov = dragHoverVal === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      data-flyout-val={st}
+                      data-arrow-style-btn={st}
+                      className={`scaffold-btn ${active ? 'active' : ''} ${dragHov ? 'drag-hover' : ''}`}
+                      onPointerEnter={() => handleItemPointerEnter(st)}
+                      onPointerLeave={() => handleItemPointerLeave(st)}
+                      onClick={() => commitSelection('arrows', st)}
+                      title={arrowLabel(st)}
+                    >
+                      <ArrowStyleIcon styleId={st} />
+                      <span>{arrowLabel(st)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
       )}
-    </div>
+    </aside>
   );
 };

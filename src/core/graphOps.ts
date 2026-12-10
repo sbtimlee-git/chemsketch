@@ -168,7 +168,20 @@ export function cycleOrSetBond(
     }
     if (toolMode === 'wedge' || toolMode === 'dash') {
       if (b.stereo === toolMode) {
-        // Flip wedge/dash direction on second click!
+        // Flip wedge/dash visual direction on second click
+        return { ...b, from: b.to, to: b.from, order: 1 as BondOrder, stereo: toolMode };
+      }
+      // On first conversion from plain/other bond, orient narrow tip (`from`) at the higher-degree atom
+      // (typically the chiral center) rather than a terminal substituent.
+      const degFrom = graph.bonds.reduce(
+        (acc, x) => acc + (x.from === b.from || x.to === b.from ? 1 : 0),
+        0
+      );
+      const degTo = graph.bonds.reduce(
+        (acc, x) => acc + (x.from === b.to || x.to === b.to ? 1 : 0),
+        0
+      );
+      if (degTo > degFrom) {
         return { ...b, from: b.to, to: b.from, order: 1 as BondOrder, stereo: toolMode };
       }
       return { ...b, order: 1 as BondOrder, stereo: toolMode };

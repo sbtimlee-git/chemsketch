@@ -9,7 +9,7 @@ import {
   computeRingPlacement,
   createRingDragAnchor,
   dist,
-  estimateAnnotationTextWidth,
+  estimateMultilineTextBounds,
   findBondRingCentroids,
   findNearestAnnotation,
   findNearestAtom,
@@ -52,12 +52,14 @@ import {
 import { FUNCTIONAL_GROUPS } from '../core/functionalGroups';
 import { I18N } from '../core/i18n';
 import {
+  computeArrowRenderData,
   computeAtomSymbolDecorations,
   computeBondPrimitives,
   getAtomRenderLabel,
   RenderAtomLabel,
 } from '../core/svgExport';
 import {
+  ArrowStyle,
   BondOrder,
   BondStereo,
   CanvasAnnotation,
@@ -83,6 +85,7 @@ interface SketchCanvasProps {
   selectedElement: string;
   selectedGroup: string;
   selectedRing: RingTemplateId;
+  selectedArrowStyle: ArrowStyle;
   useCpkColors: boolean;
   showStereoLabels: boolean;
   showChiralAsterisks: boolean;
@@ -234,6 +237,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   selectedElement,
   selectedGroup,
   selectedRing,
+  selectedArrowStyle,
   useCpkColors,
   showStereoLabels,
   showChiralAsterisks,
@@ -250,6 +254,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const t = I18N[lang];
   const svgRef = useRef<SVGSVGElement | null>(null);
   const eraseDragRef = useRef<EraseDragState | null>(null);
+  const directTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const textEditorOpenedAtRef = useRef<number>(0);
   const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
   const [hoveredAtomId, setHoveredAtomId] = useState<string | null>(null);
   const [hoveredBondId, setHoveredBondId] = useState<string | null>(null);
@@ -499,13 +505,48 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     });
   };
 
+  const commitDirectTextEditor = (editor: AnnotationEditorState) => {
+    const cleaned = editor.text
+      .replace(/\r\n/g, '\n')
+      .replace(/[ \t]+$/gm, '')
+      .replace(/^\n+|\n+$/g, '');
+    if (editor.mode === 'new-text') {
+      if (cleaned.trim()) {
+        onCommitGraph(
+          addAnnotation(displayGraph, {
+            id: nextId('n'),
+            type: 'text',
+            x: editor.worldPos.x,
+            y: editor.worldPos.y,
+            text: cleaned,
+          })
+        );
+      }
+    } else if (editor.mode === 'edit-text' && editor.annId) {
+      if (!cleaned.trim()) {
+        onCommitGraph(deleteAnnotation(displayGraph, editor.annId));
+      } else {
+        onCommitGraph(
+          updateAnnotation(displayGraph, editor.annId, (a) =>
+            a.type === 'text' ? { ...a, text: cleaned } : a
+          )
+        );
+      }
+    }
+    setAnnEditor(null);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button === 2) return;
-    if (annEditor) return;
-
-    (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
+    if (annEditor) {
+      if (annEditor.mode === 'new-text' || annEditor.mode === 'edit-text') {
+        commitDirectTextEditor(annEditor);
+      }
+      return;
+    }
 
     if (e.button === 1 || (e.button === 0 && spacePressed)) {
+      (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
       setPanDrag({
         startClientX: e.clientX,
         startClientY: e.clientY,
@@ -522,25 +563,10 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     const hitBond = hitAtom ? null : findNearestBond(worldPt, displayGraph, BOND_HIT_DISTANCE);
     const hitAnn = hitAtom || hitBond ? null : findNearestAnnotation(worldPt, displayGraph.annotations);
 
-    // Reaction & Annotation tools
-    if (activeTool === 'arrow') {
-      setArrowDrag({ start: worldPt, end: worldPt, hasDragged: false });
-      return;
-    }
-
-    if (activeTool === 'plus') {
-      onCommitGraph(
-        addAnnotation(displayGraph, {
-          id: nextId('n'),
-          type: 'plus',
-          x: worldPt.x,
-          y: worldPt.y,
-        })
-      );
-      return;
-    }
-
     if (activeTool === 'text') {
+      // Prevent browser default SVG focus-steal so the newly mounted on-canvas textarea retains focus
+      e.preventDefault();
+      textEditorOpenedAtRef.current = performance.now();
       const clickedAnn = findNearestAnnotation(worldPt, displayGraph.annotations);
       if (clickedAnn?.type === 'text') {
         setAnnEditor({
@@ -587,6 +613,26 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           textBelow: '',
         });
       }
+      return;
+    }
+
+    (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
+
+    // Reaction & Annotation tools
+    if (activeTool === 'arrow') {
+      setArrowDrag({ start: worldPt, end: worldPt, hasDragged: false });
+      return;
+    }
+
+    if (activeTool === 'plus') {
+      onCommitGraph(
+        addAnnotation(displayGraph, {
+          id: nextId('n'),
+          type: 'plus',
+          x: worldPt.x,
+          y: worldPt.y,
+        })
+      );
       return;
     }
 
@@ -1067,6 +1113,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           y1: arrowDrag.start.y,
           x2: end.x,
           y2: end.y,
+          style: selectedArrowStyle,
         })
       );
       setArrowDrag(null);
@@ -1389,7 +1436,11 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       );
     }
     if (ann.type === 'text') {
-      const estW = estimateAnnotationTextWidth(ann.text);
+      // Hide SVG text while the user is directly editing it in-place on the canvas
+      if (annEditor?.mode === 'edit-text' && annEditor.annId === ann.id) {
+        return null;
+      }
+      const { width: estW, height: estH, lines, lineHeight } = estimateMultilineTextBounds(ann.text);
       return (
         <g key={ann.id} data-text-ann={ann.id}>
           {isHov && (
@@ -1397,7 +1448,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
               x={ann.x - estW / 2 - 4}
               y={ann.y - 13}
               width={estW + 8}
-              height={26}
+              height={estH + 4}
               rx={6}
               fill={hColor}
               fillOpacity={0.14}
@@ -1415,52 +1466,43 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             fill={ann.color ?? '#1e293b'}
             style={{ userSelect: 'none' }}
           >
-            {ann.text}
+            {lines.map((ln, idx) => (
+              <tspan key={idx} x={ann.x} dy={idx === 0 ? 0 : lineHeight}>
+                {ln || ' '}
+              </tspan>
+            ))}
           </text>
         </g>
       );
     }
     const c = ann.color ?? '#0f172a';
-    const dx = ann.x2 - ann.x1;
-    const dy = ann.y2 - ann.y1;
-    const len = Math.hypot(dx, dy) || 1;
-    const ux = dx / len;
-    const uy = dy / len;
-    const nx = -uy;
-    const ny = ux;
-    const baseX = ann.x2 - ux * 10;
-    const baseY = ann.y2 - uy * 10;
-    const poly = `${ann.x2},${ann.y2} ${baseX + nx * 4.5},${baseY + ny * 4.5} ${baseX - nx * 4.5},${baseY - ny * 4.5}`;
-    const midX = (ann.x1 + ann.x2) / 2;
-    const midY = (ann.y1 + ann.y2) / 2;
+    const arrowStyle = ann.style ?? 'straight';
+    const arrowData = computeArrowRenderData(ann.x1, ann.y1, ann.x2, ann.y2, arrowStyle);
     return (
-      <g key={ann.id}>
+      <g key={ann.id} data-arrow-style={arrowStyle}>
         {isHov && (
-          <line
-            x1={ann.x1}
-            y1={ann.y1}
-            x2={ann.x2}
-            y2={ann.y2}
+          <path
+            d={arrowData.haloPath}
+            fill="none"
             stroke={hColor}
             strokeWidth={12}
             strokeLinecap="round"
             opacity={0.16}
           />
         )}
-        <line
-          x1={ann.x1}
-          y1={ann.y1}
-          x2={ann.x2 - ux * 6}
-          y2={ann.y2 - uy * 6}
+        <path
+          d={arrowData.shaftPath}
+          fill="none"
           stroke={c}
           strokeWidth={2}
           strokeLinecap="round"
+          strokeDasharray={arrowData.dashArray}
         />
-        <polygon points={poly} fill={c} />
+        <polygon points={arrowData.headPolygon} fill={c} />
         {ann.labelAbove && (
           <text
-            x={midX}
-            y={midY - 8}
+            x={arrowData.labelX}
+            y={arrowData.labelY - 8}
             textAnchor="middle"
             fontFamily="Inter, system-ui, sans-serif"
             fontSize="11.5"
@@ -1473,8 +1515,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         )}
         {ann.labelBelow && (
           <text
-            x={midX}
-            y={midY + 17}
+            x={arrowData.labelX}
+            y={arrowData.labelY + 17}
             textAnchor="middle"
             fontFamily="Inter, system-ui, sans-serif"
             fontSize="11.5"
@@ -1812,21 +1854,29 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             />
           )}
 
-          {/* Ghost Preview: Reaction Arrow Drag */}
-          {arrowDrag && arrowDrag.hasDragged && (
-            <g opacity={0.75} style={{ pointerEvents: 'none' }}>
-              <line
-                x1={arrowDrag.start.x}
-                y1={arrowDrag.start.y}
-                x2={arrowDrag.end.x}
-                y2={arrowDrag.end.y}
-                stroke="#2563eb"
-                strokeWidth={2}
-                strokeDasharray="5 3"
-              />
-              <circle cx={arrowDrag.end.x} cy={arrowDrag.end.y} r={4} fill="#2563eb" />
-            </g>
-          )}
+          {/* Ghost Preview: Reaction / Mechanism Arrow Drag (all 6 styles) */}
+          {arrowDrag && arrowDrag.hasDragged && (() => {
+            const ghost = computeArrowRenderData(
+              arrowDrag.start.x,
+              arrowDrag.start.y,
+              arrowDrag.end.x,
+              arrowDrag.end.y,
+              selectedArrowStyle
+            );
+            return (
+              <g opacity={0.8} style={{ pointerEvents: 'none' }}>
+                <path
+                  d={ghost.shaftPath}
+                  fill="none"
+                  stroke="#2563eb"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeDasharray={ghost.dashArray ?? '5 3'}
+                />
+                <polygon points={ghost.headPolygon} fill="#2563eb" />
+              </g>
+            );
+          })()}
 
           {/* 5. Selection Bounding Box (entire region draggable!) & Direct Rotate Handle */}
           {selectionBox && !marquee && !lasso && (
@@ -2077,8 +2127,61 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         </g>
       </svg>
 
-      {/* Inline Popover Editor for Atom Formulas, Text Notes & Reaction Arrow Conditions */}
-      {annEditor && (
+      {/* Direct On-Canvas Multiline Text Editor (Enter = new line, Blur / Esc / Ctrl+Enter = commit) */}
+      {annEditor && (annEditor.mode === 'new-text' || annEditor.mode === 'edit-text') && (() => {
+        const bounds = estimateMultilineTextBounds(annEditor.text || ' ');
+        const screenX = annEditor.worldPos.x * viewport.zoom + viewport.panX;
+        const screenY = (annEditor.worldPos.y - 12) * viewport.zoom + viewport.panY;
+        const boxW = Math.max(96, bounds.width * viewport.zoom + 28);
+        const lineH = 19 * viewport.zoom;
+        const boxH = Math.max(lineH + 8, bounds.lines.length * lineH + 10);
+        return (
+          <div
+            className="canvas-direct-text-wrap"
+            style={{
+              left: `${screenX}px`,
+              top: `${screenY}px`,
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <textarea
+              ref={directTextareaRef}
+              data-canvas-text-editor
+              className="canvas-direct-textarea"
+              style={{
+                width: `${boxW}px`,
+                height: `${boxH}px`,
+                fontSize: `${13.5 * viewport.zoom}px`,
+                lineHeight: `${lineH}px`,
+              }}
+              value={annEditor.text}
+              placeholder={t.editorTextPlaceholder}
+              rows={Math.max(1, bounds.lines.length)}
+              autoFocus
+              onChange={(e) =>
+                setAnnEditor({ ...annEditor, text: e.target.value, error: undefined })
+              }
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) {
+                  e.preventDefault();
+                  commitDirectTextEditor(annEditor);
+                }
+              }}
+              onBlur={() => {
+                if (performance.now() - textEditorOpenedAtRef.current < 160) {
+                  requestAnimationFrame(() => directTextareaRef.current?.focus());
+                  return;
+                }
+                commitDirectTextEditor(annEditor);
+              }}
+            />
+            <div className="canvas-direct-text-hint">{t.inlineTextHint}</div>
+          </div>
+        );
+      })()}
+
+      {/* Inline Popover Editor for Atom Formulas & Reaction Arrow Conditions */}
+      {annEditor && (annEditor.mode === 'atom-formula' || annEditor.mode === 'edit-arrow') && (
         <form
           className="inline-ann-editor"
           style={{
@@ -2090,11 +2193,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           <div className="inline-ann-title">
             {annEditor.mode === 'atom-formula'
               ? t.editorAtomFormulaTitle
-              : annEditor.mode === 'edit-arrow'
-              ? t.editorArrowTitle
-              : annEditor.mode === 'edit-text'
-              ? t.editorEditTextTitle
-              : t.editorTextTitle}
+              : t.editorArrowTitle}
           </div>
           <input
             type="text"
@@ -2102,9 +2201,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             placeholder={
               annEditor.mode === 'atom-formula'
                 ? t.editorAtomPlaceholder
-                : annEditor.mode === 'edit-arrow'
-                ? t.editorArrowAbovePlaceholder
-                : t.editorTextPlaceholder
+                : t.editorArrowAbovePlaceholder
             }
             value={annEditor.text}
             onChange={(e) => setAnnEditor({ ...annEditor, text: e.target.value, error: undefined })}
@@ -2123,19 +2220,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             />
           )}
           <div className="inline-ann-actions">
-            {annEditor.mode === 'edit-text' && annEditor.annId && (
-              <button
-                type="button"
-                className="mini-btn"
-                style={{ color: '#dc2626', marginRight: 'auto' }}
-                onClick={() => {
-                  onCommitGraph(deleteAnnotation(displayGraph, annEditor.annId!));
-                  setAnnEditor(null);
-                }}
-              >
-                {t.deleteText}
-              </button>
-            )}
             {annEditor.mode === 'atom-formula' && annEditor.error && annEditor.text.trim() && (
               <button
                 type="button"

@@ -1,14 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
   Copy,
   Download,
-  Eraser,
   FlaskConical,
   FlipHorizontal2,
   FlipVertical2,
   Maximize2,
-  MousePointer2,
   Paintbrush,
   Palette,
   Redo2,
@@ -18,7 +15,6 @@ import {
   Share2,
   Sparkles,
   Trash2,
-  Type,
   Undo2,
   Upload,
   ZoomIn,
@@ -45,6 +41,7 @@ import { I18N } from '../core/i18n';
 import { fromCdxml, toMolfile, toSdf } from '../core/molfile';
 import { exportToPngBlob } from '../core/svgExport';
 import {
+  ArrowStyle,
   Atom,
   Bond,
   ExportPayload,
@@ -54,10 +51,10 @@ import {
   ToolType,
 } from '../core/types';
 import { ExportModal, ImportModal } from './ImportExportModals';
-import { BondToolId, LeftPaletteFlyouts } from './LeftPaletteFlyouts';
+import { BondToolId, EditToolId, LeftPaletteFlyouts } from './LeftPaletteFlyouts';
 import { PropertiesPanel } from './PropertiesPanel';
 import { SketchCanvas, ViewportState } from './SketchCanvas';
-import { LassoIcon, SymbolToolId } from './ToolIcons';
+import { SymbolToolId } from './ToolIcons';
 
 export interface ChemSketchEditorProps {
   initialSmiles?: string;
@@ -71,6 +68,7 @@ const EMPTY_GRAPH: MoleculeGraph = { atoms: [], bonds: [], annotations: [], name
 const MAX_HISTORY = 80;
 const AUTOSAVE_KEY = 'chemsketch_autosave_v1';
 const LANG_STORAGE_KEY = 'chemsketch_lang_v1';
+const PALETTE_EXPANDED_KEY = 'chemsketch_palette_expanded_v1';
 
 const PRESET_COLORS = [
   { hex: '#0f172a', nameKo: '검정', nameEn: 'Black' },
@@ -102,6 +100,11 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   });
   const t = I18N[lang];
 
+  const [paletteExpanded, setPaletteExpanded] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem(PALETTE_EXPANDED_KEY) === 'true';
+  });
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
@@ -111,13 +114,24 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     }
   }, [lang]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(PALETTE_EXPANDED_KEY, String(paletteExpanded));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [paletteExpanded]);
+
   const [history, setHistory] = useState<MoleculeGraph[]>([EMPTY_GRAPH]);
   const [historyIdx, setHistoryIdx] = useState(0);
   const graph = history[historyIdx];
 
   const [activeTool, setActiveTool] = useState<ToolType>('bond-single');
+  const [selectedEditTool, setSelectedEditTool] = useState<EditToolId>('select');
   const [selectedBondTool, setSelectedBondTool] = useState<BondToolId>('bond-single');
   const [selectedSymbolTool, setSelectedSymbolTool] = useState<SymbolToolId>('charge-plus');
+  const [selectedArrowStyle, setSelectedArrowStyle] = useState<ArrowStyle>('straight');
   const [selectedElement, setSelectedElement] = useState<string>('O');
   const [selectedGroup, setSelectedGroup] = useState<string>('COOH');
   const [selectedRing, setSelectedRing] = useState<RingTemplateId>('benzene');
@@ -168,7 +182,9 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
   const handleSetTool = useCallback((tool: ToolType) => {
     setActiveTool(tool);
-    if (
+    if (tool === 'select' || tool === 'lasso' || tool === 'erase' || tool === 'text') {
+      setSelectedEditTool(tool);
+    } else if (
       tool === 'bond-single' ||
       tool === 'bond-double' ||
       tool === 'bond-triple' ||
@@ -1025,26 +1041,6 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
               </div>
             )}
           </div>
-
-          <div className="btn-group">
-            <button
-              type="button"
-              className={`tool-chip ${showStereoLabels ? 'active-soft' : ''}`}
-              onClick={() => setShowStereoLabels((v) => !v)}
-              title={t.rsToggleTitle}
-            >
-              <span style={{ fontStyle: 'italic', fontWeight: 700 }}>R/S</span>
-            </button>
-            <button
-              type="button"
-              className={`tool-chip ${showChiralAsterisks ? 'active-soft' : ''}`}
-              onClick={() => setShowChiralAsterisks((v) => !v)}
-              title={t.chiralStarToggleTitle}
-              aria-pressed={showChiralAsterisks}
-            >
-              <span style={{ fontWeight: 800, fontSize: 15, lineHeight: 1, color: showChiralAsterisks ? '#e11d48' : undefined }}>*</span>
-            </button>
-          </div>
         </div>
 
         <div className="topbar-right">
@@ -1201,100 +1197,46 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
       {/* Main 3-Pane Workspace */}
       <div className="workspace-body">
-        {/* Left Vertical Tool Palette */}
-        <aside className="left-toolbar">
-          <div className="tool-section">
-            <div className="tool-section-label">{t.sectionEdit}</div>
-            <div className="tool-grid-2">
-              <button
-                type="button"
-                className={`pal-btn ${activeTool === 'select' ? 'active' : ''}`}
-                onClick={() => handleSetTool('select')}
-                title={t.toolSelectTitle}
-              >
-                <MousePointer2 size={16} />
-              </button>
-              <button
-                type="button"
-                className={`pal-btn ${activeTool === 'lasso' ? 'active' : ''}`}
-                onClick={() => handleSetTool('lasso')}
-                title={t.toolLassoTitle}
-              >
-                <LassoIcon />
-              </button>
-              <button
-                type="button"
-                className={`pal-btn ${activeTool === 'erase' ? 'active' : ''}`}
-                onClick={() => handleSetTool('erase')}
-                title={t.toolEraseTitle}
-              >
-                <Eraser size={16} />
-              </button>
-              <button
-                type="button"
-                data-tool-btn="text"
-                className={`pal-btn ${activeTool === 'text' ? 'active' : ''}`}
-                onClick={() => handleSetTool('text')}
-                title={t.toolTextTitle}
-              >
-                <Type size={15} />
-              </button>
-            </div>
-          </div>
-
-          {/* Unified Draw Flyouts: Bonds, Symbols, Atoms, Groups, Rings, Scaffolds */}
-          <LeftPaletteFlyouts
-            lang={lang}
-            activeTool={activeTool}
-            selectedBondTool={selectedBondTool}
-            selectedSymbolTool={selectedSymbolTool}
-            selectedElement={selectedElement}
-            selectedGroup={selectedGroup}
-            selectedRing={selectedRing}
-            hasSuperatoms={hasSuperatoms}
-            onSelectBondTool={(bondTool) => handleSetTool(bondTool)}
-            onSelectSymbolTool={(symTool) => handleSetTool(symTool)}
-            onSelectElement={(el) => {
-              setSelectedElement(el);
-              setActiveTool('atom');
-            }}
-            onSelectGroup={(grpId) => {
-              setSelectedGroup(grpId);
-              setActiveTool('group');
-            }}
-            onSelectRing={(ringId) => {
-              setSelectedRing(ringId);
-              setActiveTool('ring');
-            }}
-            onSelectScaffold={(ringId) => {
-              setSelectedRing(ringId);
-              setActiveTool('ring');
-            }}
-            onExpandAllGroups={handleExpandAllGroups}
-          />
-
-          <div className="tool-section">
-            <div className="tool-section-label">{t.sectionReaction}</div>
-            <div className="tool-grid-2">
-              <button
-                type="button"
-                className={`pal-btn ${activeTool === 'arrow' ? 'active' : ''}`}
-                onClick={() => handleSetTool('arrow')}
-                title={t.toolArrowTitle}
-              >
-                <ArrowRight size={16} />
-              </button>
-              <button
-                type="button"
-                className={`pal-btn ${activeTool === 'plus' ? 'active' : ''}`}
-                onClick={() => handleSetTool('plus')}
-                title={t.toolPlusTitle}
-              >
-                <span style={{ fontWeight: 700, fontSize: 16 }}>+</span>
-              </button>
-            </div>
-          </div>
-        </aside>
+        {/* Left Vertical Tool Palette (Flyout Mode <-> Expanded Multi-Button Mode) */}
+        <LeftPaletteFlyouts
+          lang={lang}
+          paletteExpanded={paletteExpanded}
+          onTogglePaletteExpanded={() => setPaletteExpanded((v) => !v)}
+          activeTool={activeTool}
+          selectedEditTool={selectedEditTool}
+          selectedBondTool={selectedBondTool}
+          selectedSymbolTool={selectedSymbolTool}
+          selectedArrowStyle={selectedArrowStyle}
+          selectedElement={selectedElement}
+          selectedGroup={selectedGroup}
+          selectedRing={selectedRing}
+          hasSuperatoms={hasSuperatoms}
+          onSelectEditTool={(editTool) => handleSetTool(editTool)}
+          onSelectBondTool={(bondTool) => handleSetTool(bondTool)}
+          onSelectSymbolTool={(symTool) => handleSetTool(symTool)}
+          onSelectArrowStyle={(style) => {
+            setSelectedArrowStyle(style);
+            setActiveTool('arrow');
+          }}
+          onSelectPlusTool={() => handleSetTool('plus')}
+          onSelectElement={(el) => {
+            setSelectedElement(el);
+            setActiveTool('atom');
+          }}
+          onSelectGroup={(grpId) => {
+            setSelectedGroup(grpId);
+            setActiveTool('group');
+          }}
+          onSelectRing={(ringId) => {
+            setSelectedRing(ringId);
+            setActiveTool('ring');
+          }}
+          onSelectScaffold={(ringId) => {
+            setSelectedRing(ringId);
+            setActiveTool('ring');
+          }}
+          onExpandAllGroups={handleExpandAllGroups}
+        />
 
         {/* Center Interactive Drawing Canvas */}
         <main className="canvas-area" ref={canvasAreaRef}>
@@ -1305,6 +1247,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             selectedElement={selectedElement}
             selectedGroup={selectedGroup}
             selectedRing={selectedRing}
+            selectedArrowStyle={selectedArrowStyle}
             useCpkColors={useCpkColors}
             showStereoLabels={showStereoLabels}
             showChiralAsterisks={showChiralAsterisks}
@@ -1329,12 +1272,14 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         <PropertiesPanel
           lang={lang}
           components={moleculeComponents}
+          showStereoLabels={showStereoLabels}
+          onToggleStereoLabels={() => setShowStereoLabels((v) => !v)}
           showChiralAsterisks={showChiralAsterisks}
           onToggleChiralAsterisks={() => setShowChiralAsterisks((v) => !v)}
           onSelectComponent={(atomIds, bondIds) => {
             setSelectedAtomIds(new Set(atomIds));
             setSelectedBondIds(new Set(bondIds));
-            setActiveTool('select');
+            handleSetTool('select');
           }}
         />
       </div>
