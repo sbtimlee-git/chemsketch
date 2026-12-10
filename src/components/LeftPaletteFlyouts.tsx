@@ -3,34 +3,113 @@ import { Expand } from 'lucide-react';
 import { getElementInfo, QUICK_ELEMENTS } from '../core/elements';
 import { FUNCTIONAL_GROUP_LIST, FUNCTIONAL_GROUPS } from '../core/functionalGroups';
 import { MEDCHEM_SCAFFOLD_LIST, RING_TEMPLATES } from '../core/geometry';
-import { MedChemScaffoldId, RingTemplateId, ToolType } from '../core/types';
-import { RingIcon } from './ToolIcons';
+import { I18N } from '../core/i18n';
+import { CoreRingTemplateId, Language, MedChemScaffoldId, RingTemplateId, ToolType } from '../core/types';
+import {
+  BondDashIcon,
+  BondDoubleIcon,
+  BondSingleIcon,
+  BondTripleIcon,
+  BondWedgeIcon,
+  ChainIcon,
+  RingIcon,
+  SymbolIcon,
+  SymbolToolId,
+} from './ToolIcons';
 
-type FlyoutKind = 'atoms' | 'groups' | 'scaffolds';
+type FlyoutKind = 'bonds' | 'symbols' | 'atoms' | 'groups' | 'rings' | 'scaffolds';
+
+export type BondToolId =
+  | 'bond-single'
+  | 'bond-double'
+  | 'bond-triple'
+  | 'chain'
+  | 'bond-wedge'
+  | 'bond-dash';
+
+const BOND_TOOLS: BondToolId[] = [
+  'bond-single',
+  'bond-double',
+  'bond-triple',
+  'chain',
+  'bond-wedge',
+  'bond-dash',
+];
+
+const SYMBOL_TOOLS: SymbolToolId[] = [
+  'charge-plus',
+  'charge-minus',
+  'charge-circle-plus',
+  'charge-circle-minus',
+  'radical',
+  'chiral-mark',
+];
+
+const CORE_RING_LIST: CoreRingTemplateId[] = [
+  'cyclopropane',
+  'cyclobutane',
+  'cyclopentane',
+  'cyclohexane',
+  'benzene',
+  'pyridine',
+  'cycloheptane',
+  'cyclooctane',
+  'naphthalene',
+];
 
 interface LeftPaletteFlyoutsProps {
+  lang: Language;
   activeTool: ToolType;
+  selectedBondTool: BondToolId;
+  selectedSymbolTool: SymbolToolId;
   selectedElement: string;
   selectedGroup: string;
   selectedRing: RingTemplateId;
   hasSuperatoms: boolean;
+  onSelectBondTool: (tool: BondToolId) => void;
+  onSelectSymbolTool: (tool: SymbolToolId) => void;
   onSelectElement: (el: string) => void;
   onSelectGroup: (groupId: string) => void;
+  onSelectRing: (ringId: RingTemplateId) => void;
   onSelectScaffold: (ringId: RingTemplateId) => void;
   onExpandAllGroups: () => void;
 }
 
+function renderBondIcon(id: BondToolId) {
+  switch (id) {
+    case 'bond-single':
+      return <BondSingleIcon />;
+    case 'bond-double':
+      return <BondDoubleIcon />;
+    case 'bond-triple':
+      return <BondTripleIcon />;
+    case 'chain':
+      return <ChainIcon />;
+    case 'bond-wedge':
+      return <BondWedgeIcon />;
+    case 'bond-dash':
+      return <BondDashIcon />;
+  }
+}
+
 export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
+  lang,
   activeTool,
+  selectedBondTool,
+  selectedSymbolTool,
   selectedElement,
   selectedGroup,
   selectedRing,
   hasSuperatoms,
+  onSelectBondTool,
+  onSelectSymbolTool,
   onSelectElement,
   onSelectGroup,
+  onSelectRing,
   onSelectScaffold,
   onExpandAllGroups,
 }) => {
+  const t = I18N[lang];
   const [openKind, setOpenKind] = useState<FlyoutKind | null>(null);
   const [flyoutTop, setFlyoutTop] = useState<number>(120);
   const [dragHoverVal, setDragHoverVal] = useState<string | null>(null);
@@ -45,15 +124,59 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
     hoveredVal: string | null;
   }>({ active: false, kind: null, wasAlreadyOpen: false, hoveredVal: null });
 
+  const lastCoreRing: CoreRingTemplateId = (CORE_RING_LIST as string[]).includes(selectedRing)
+    ? (selectedRing as CoreRingTemplateId)
+    : 'benzene';
+
   const lastScaffold: MedChemScaffoldId = (MEDCHEM_SCAFFOLD_LIST as string[]).includes(selectedRing)
     ? (selectedRing as MedChemScaffoldId)
     : 'indole';
 
+  const bondLabel = (id: BondToolId): string => {
+    switch (id) {
+      case 'bond-single':
+        return t.bondSingle;
+      case 'bond-double':
+        return t.bondDouble;
+      case 'bond-triple':
+        return t.bondTriple;
+      case 'chain':
+        return t.bondChain;
+      case 'bond-wedge':
+        return t.bondWedge;
+      case 'bond-dash':
+        return t.bondDash;
+    }
+  };
+
+  const symbolLabel = (id: SymbolToolId): string => {
+    switch (id) {
+      case 'charge-plus':
+        return t.symPlus;
+      case 'charge-minus':
+        return t.symMinus;
+      case 'charge-circle-plus':
+        return t.symCirclePlus;
+      case 'charge-circle-minus':
+        return t.symCircleMinus;
+      case 'radical':
+        return t.symRadical;
+      case 'chiral-mark':
+        return t.symChiral;
+    }
+  };
+
   const activateToolOnly = (kind: FlyoutKind, value: string) => {
-    if (kind === 'atoms') {
+    if (kind === 'bonds') {
+      onSelectBondTool(value as BondToolId);
+    } else if (kind === 'symbols') {
+      onSelectSymbolTool(value as SymbolToolId);
+    } else if (kind === 'atoms') {
       onSelectElement(value);
     } else if (kind === 'groups') {
       onSelectGroup(value);
+    } else if (kind === 'rings') {
+      onSelectRing(value as RingTemplateId);
     } else {
       onSelectScaffold(value as RingTemplateId);
     }
@@ -99,13 +222,11 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
         return;
       }
 
-      // Released without dragging onto a flyout item
       const target = e.target as Node | null;
       const releasedOnTrigger = target && containerRef.current?.contains(target);
       const releasedOnFlyout = target && flyoutRef.current?.contains(target);
 
       if (releasedOnTrigger) {
-        // Simple click on trigger: toggle open/close (keep open if newly opened so click-users can pick!)
         if (wasAlreadyOpen) {
           setOpenKind(null);
         }
@@ -154,7 +275,14 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
     if (e.button !== 0) return;
     e.preventDefault();
     const rect = e.currentTarget.getBoundingClientRect();
-    const estimatedHeight = kind === 'groups' ? 270 : kind === 'scaffolds' ? 250 : 170;
+    const estimatedHeight =
+      kind === 'groups'
+        ? 270
+        : kind === 'scaffolds'
+        ? 250
+        : kind === 'rings'
+        ? 210
+        : 170;
     const clampedTop = Math.max(58, Math.min(window.innerHeight - estimatedHeight - 16, rect.top - 6));
 
     const wasAlreadyOpen = openKind === kind;
@@ -169,9 +297,12 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
       hoveredVal: null,
     };
 
-    // Also immediately activate the currently displayed tool on press
-    if (kind === 'atoms') onSelectElement(selectedElement);
+    // Immediately activate the currently displayed tool on press
+    if (kind === 'bonds') onSelectBondTool(selectedBondTool);
+    else if (kind === 'symbols') onSelectSymbolTool(selectedSymbolTool);
+    else if (kind === 'atoms') onSelectElement(selectedElement);
     else if (kind === 'groups') onSelectGroup(selectedGroup);
+    else if (kind === 'rings') onSelectRing(lastCoreRing);
     else onSelectScaffold(lastScaffold);
   };
 
@@ -190,6 +321,10 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
     }
   };
 
+  const isBondActive = (BOND_TOOLS as ToolType[]).includes(activeTool);
+  const isSymbolActive = (SYMBOL_TOOLS as ToolType[]).includes(activeTool);
+  const isCoreRingActive =
+    activeTool === 'ring' && (CORE_RING_LIST as string[]).includes(selectedRing);
   const isScaffoldActive =
     activeTool === 'ring' && (MEDCHEM_SCAFFOLD_LIST as string[]).includes(selectedRing);
   const currentElInfo = getElementInfo(selectedElement);
@@ -197,14 +332,43 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
 
   return (
     <div className="tool-section" ref={containerRef}>
-      <div className="tool-section-label">확장</div>
+      <div className="tool-section-label">{t.sectionDraw}</div>
       <div className="flyout-triggers">
-        {/* 1. Atoms Flyout Trigger */}
+        {/* 1. Bonds Flyout Trigger */}
         <button
           type="button"
+          data-flyout-trigger="bonds"
+          className={`flyout-trigger-btn ${isBondActive ? 'active' : ''} ${openKind === 'bonds' ? 'is-open' : ''}`}
+          onPointerDown={(e) => handleTriggerPointerDown('bonds', e)}
+          title={t.flyoutBondsTitle}
+        >
+          <span className="flyout-main-glyph">{renderBondIcon(selectedBondTool)}</span>
+          <span className="flyout-sub-label">{t.flyoutBonds}</span>
+          <span className="flyout-corner" />
+        </button>
+
+        {/* 2. Symbols Flyout Trigger (Charges, Circled Charges, Radical, Chiral *) */}
+        <button
+          type="button"
+          data-flyout-trigger="symbols"
+          className={`flyout-trigger-btn ${isSymbolActive ? 'active' : ''} ${openKind === 'symbols' ? 'is-open' : ''}`}
+          onPointerDown={(e) => handleTriggerPointerDown('symbols', e)}
+          title={t.flyoutSymbolsTitle}
+        >
+          <span className="flyout-main-glyph">
+            <SymbolIcon id={selectedSymbolTool} />
+          </span>
+          <span className="flyout-sub-label">{t.flyoutSymbols}</span>
+          <span className="flyout-corner" />
+        </button>
+
+        {/* 3. Atoms Flyout Trigger */}
+        <button
+          type="button"
+          data-flyout-trigger="atoms"
           className={`flyout-trigger-btn ${activeTool === 'atom' ? 'active' : ''} ${openKind === 'atoms' ? 'is-open' : ''}`}
           onPointerDown={(e) => handleTriggerPointerDown('atoms', e)}
-          title="원자 (Atoms) — 누른 채로 드래그하거나 클릭하여 원소 선택"
+          title={t.flyoutAtomsTitle}
         >
           <span
             className="flyout-main-glyph"
@@ -212,35 +376,52 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
           >
             {selectedElement}
           </span>
-          <span className="flyout-sub-label">원자</span>
+          <span className="flyout-sub-label">{t.flyoutAtoms}</span>
           <span className="flyout-corner" />
         </button>
 
-        {/* 2. Functional Groups Flyout Trigger */}
+        {/* 4. Functional Groups Flyout Trigger */}
         <button
           type="button"
+          data-flyout-trigger="groups"
           className={`flyout-trigger-btn ${activeTool === 'group' ? 'active' : ''} ${openKind === 'groups' ? 'is-open' : ''}`}
           onPointerDown={(e) => handleTriggerPointerDown('groups', e)}
-          title="작용기 (Functional Groups) — 누른 채로 드래그하거나 클릭하여 선택"
+          title={t.flyoutGroupsTitle}
         >
           <span className="flyout-main-glyph flyout-group-glyph">
             {currentGroupDef?.label ?? selectedGroup}
           </span>
-          <span className="flyout-sub-label">작용기</span>
+          <span className="flyout-sub-label">{t.flyoutGroups}</span>
           <span className="flyout-corner" />
         </button>
 
-        {/* 3. MedChem Heterocycle Scaffolds Flyout Trigger */}
+        {/* 5. Core Rings Flyout Trigger */}
         <button
           type="button"
+          data-flyout-trigger="rings"
+          className={`flyout-trigger-btn ${isCoreRingActive ? 'active' : ''} ${openKind === 'rings' ? 'is-open' : ''}`}
+          onPointerDown={(e) => handleTriggerPointerDown('rings', e)}
+          title={t.flyoutRingsTitle}
+        >
+          <span className="flyout-main-glyph">
+            <RingIcon id={lastCoreRing} />
+          </span>
+          <span className="flyout-sub-label">{t.flyoutRings}</span>
+          <span className="flyout-corner" />
+        </button>
+
+        {/* 6. MedChem Heterocycle Scaffolds Flyout Trigger */}
+        <button
+          type="button"
+          data-flyout-trigger="scaffolds"
           className={`flyout-trigger-btn ${isScaffoldActive ? 'active' : ''} ${openKind === 'scaffolds' ? 'is-open' : ''}`}
           onPointerDown={(e) => handleTriggerPointerDown('scaffolds', e)}
-          title="헤테로고리 스캐폴드 (MedChem) — 누른 채로 드래그하거나 클릭하여 선택"
+          title={t.flyoutScaffoldsTitle}
         >
           <span className="flyout-main-glyph">
             <RingIcon id={lastScaffold} />
           </span>
-          <span className="flyout-sub-label">스캐폴드</span>
+          <span className="flyout-sub-label">{t.flyoutScaffolds}</span>
           <span className="flyout-corner" />
         </button>
       </div>
@@ -252,11 +433,71 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
           className={`left-flyout-popover ${isDragging ? 'is-dragging' : ''}`}
           style={{ top: `${flyoutTop}px` }}
         >
+          {openKind === 'bonds' && (
+            <>
+              <div className="flyout-header">
+                <span>{t.flyoutBondsHeader}</span>
+                <span className="hint-chip">{t.dragAndReleaseHint}</span>
+              </div>
+              <div className="scaffold-grid">
+                {BOND_TOOLS.map((bid) => {
+                  const active = activeTool === bid;
+                  const dragHov = dragHoverVal === bid;
+                  return (
+                    <button
+                      key={bid}
+                      type="button"
+                      data-flyout-val={bid}
+                      className={`scaffold-btn ${active ? 'active' : ''} ${dragHov ? 'drag-hover' : ''}`}
+                      onPointerEnter={() => handleItemPointerEnter(bid)}
+                      onPointerLeave={() => handleItemPointerLeave(bid)}
+                      onClick={() => commitSelection('bonds', bid)}
+                      title={bondLabel(bid)}
+                    >
+                      {renderBondIcon(bid)}
+                      <span>{bondLabel(bid)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {openKind === 'symbols' && (
+            <>
+              <div className="flyout-header">
+                <span>{t.flyoutSymbolsHeader}</span>
+                <span className="hint-chip">{t.dragAndReleaseHint}</span>
+              </div>
+              <div className="scaffold-grid">
+                {SYMBOL_TOOLS.map((sid) => {
+                  const active = activeTool === sid;
+                  const dragHov = dragHoverVal === sid;
+                  return (
+                    <button
+                      key={sid}
+                      type="button"
+                      data-flyout-val={sid}
+                      className={`scaffold-btn ${active ? 'active' : ''} ${dragHov ? 'drag-hover' : ''}`}
+                      onPointerEnter={() => handleItemPointerEnter(sid)}
+                      onPointerLeave={() => handleItemPointerLeave(sid)}
+                      onClick={() => commitSelection('symbols', sid)}
+                      title={symbolLabel(sid)}
+                    >
+                      <SymbolIcon id={sid} />
+                      <span>{symbolLabel(sid)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
           {openKind === 'atoms' && (
             <>
               <div className="flyout-header">
-                <span>원자 선택 (Atoms)</span>
-                <span className="hint-chip">드래그 후 놓기</span>
+                <span>{t.flyoutAtomsHeader}</span>
+                <span className="hint-chip">{t.dragAndReleaseHint}</span>
               </div>
               <div className="atom-grid">
                 {QUICK_ELEMENTS.map((el) => {
@@ -286,7 +527,7 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
           {openKind === 'groups' && (
             <>
               <div className="flyout-header">
-                <span>작용기 (Functional Groups)</span>
+                <span>{t.flyoutGroupsHeader}</span>
                 {hasSuperatoms ? (
                   <button
                     type="button"
@@ -295,13 +536,13 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
                       onExpandAllGroups();
                       setOpenKind(null);
                     }}
-                    title="캔버스의 모든 작용기 약어를 개별 원자로 펼치기"
+                    title={t.expandAllGroupsTitle}
                   >
                     <Expand size={11} />
-                    구조 펼치기
+                    {t.expandAllGroups}
                   </button>
                 ) : (
-                  <span className="hint-chip">드래그 후 놓기</span>
+                  <span className="hint-chip">{t.dragAndReleaseHint}</span>
                 )}
               </div>
               <div className="group-grid">
@@ -327,11 +568,42 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
             </>
           )}
 
+          {openKind === 'rings' && (
+            <>
+              <div className="flyout-header">
+                <span>{t.flyoutRingsHeader}</span>
+                <span className="hint-chip">{t.dragAndReleaseHint}</span>
+              </div>
+              <div className="scaffold-grid">
+                {CORE_RING_LIST.map((rid) => {
+                  const info = RING_TEMPLATES[rid];
+                  const active = activeTool === 'ring' && selectedRing === rid;
+                  const dragHov = dragHoverVal === rid;
+                  return (
+                    <button
+                      key={rid}
+                      type="button"
+                      data-flyout-val={rid}
+                      className={`scaffold-btn ${active ? 'active' : ''} ${dragHov ? 'drag-hover' : ''}`}
+                      onPointerEnter={() => handleItemPointerEnter(rid)}
+                      onPointerLeave={() => handleItemPointerLeave(rid)}
+                      onClick={() => commitSelection('rings', rid)}
+                      title={info.label}
+                    >
+                      <RingIcon id={rid} />
+                      <span>{info.label.split(' ')[0]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
           {openKind === 'scaffolds' && (
             <>
               <div className="flyout-header">
-                <span>헤테로고리 스캐폴드 (MedChem)</span>
-                <span className="hint-chip">드래그 후 놓기</span>
+                <span>{t.flyoutScaffoldsHeader}</span>
+                <span className="hint-chip">{t.dragAndReleaseHint}</span>
               </div>
               <div className="scaffold-grid">
                 {MEDCHEM_SCAFFOLD_LIST.map((sid) => {

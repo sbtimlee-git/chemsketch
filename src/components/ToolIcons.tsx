@@ -188,3 +188,59 @@ export const RingIcon: React.FC<{ id: RingTemplateId }> = ({ id }) => {
       );
   }
 };
+
+export type SymbolToolId =
+  | 'charge-plus'
+  | 'charge-minus'
+  | 'charge-circle-plus'
+  | 'charge-circle-minus'
+  | 'radical'
+  | 'chiral-mark';
+
+export const SymbolIcon: React.FC<{ id: SymbolToolId }> = ({ id }) => {
+  switch (id) {
+    case 'charge-plus':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
+          <line x1="10" y1="4.5" x2="10" y2="15.5" />
+          <line x1="4.5" y1="10" x2="15.5" y2="10" />
+        </svg>
+      );
+    case 'charge-minus':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
+          <line x1="4.5" y1="10" x2="15.5" y2="10" />
+        </svg>
+      );
+    case 'charge-circle-plus':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round">
+          <circle cx="10" cy="10" r="7" />
+          <line x1="10" y1="6.4" x2="10" y2="13.6" />
+          <line x1="6.4" y1="10" x2="13.6" y2="10" />
+        </svg>
+      );
+    case 'charge-circle-minus':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round">
+          <circle cx="10" cy="10" r="7" />
+          <line x1="6.4" y1="10" x2="13.6" y2="10" />
+        </svg>
+      );
+    case 'radical':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor">
+          <circle cx="10" cy="10" r="3.6" />
+        </svg>
+      );
+    case 'chiral-mark':
+      return (
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
+          <line x1="10" y1="3.5" x2="10" y2="16.5" />
+          <line x1="4.4" y1="6.8" x2="15.6" y2="13.2" />
+          <line x1="15.6" y1="6.8" x2="4.4" y2="13.2" />
+        </svg>
+      );
+  }
+};
+

@@ -322,22 +322,109 @@ export function addIsolatedAtom(
   return { ...graph, atoms: [...graph.atoms, atom] };
 }
 
-export function adjustAtomCharge(graph: MoleculeGraph, atomId: string, delta: 1 | -1): MoleculeGraph {
+export function adjustAtomCharge(
+  graph: MoleculeGraph,
+  atomId: string,
+  delta: 1 | -1,
+  style: 'plain' | 'circled' = 'plain'
+): MoleculeGraph {
   return {
     ...graph,
     atoms: graph.atoms.map((a) => {
       if (a.id !== atomId) return a;
       const nextCharge = Math.max(-3, Math.min(3, a.charge + delta));
-      return { ...a, charge: nextCharge };
+      return {
+        ...a,
+        charge: nextCharge,
+        chargeStyle: nextCharge === 0 ? undefined : style,
+      };
     }),
+  };
+}
+
+export function toggleAtomRadical(graph: MoleculeGraph, atomId: string): MoleculeGraph {
+  return {
+    ...graph,
+    atoms: graph.atoms.map((a) => {
+      if (a.id !== atomId) return a;
+      const nextRadical: 0 | 1 = a.radical ? 0 : 1;
+      return { ...a, radical: nextRadical };
+    }),
+  };
+}
+
+export function toggleAtomChiralMark(graph: MoleculeGraph, atomId: string): MoleculeGraph {
+  return {
+    ...graph,
+    atoms: graph.atoms.map((a) =>
+      a.id === atomId ? { ...a, chiralMark: !a.chiralMark } : a
+    ),
+  };
+}
+
+export function applySelectionColor(
+  graph: MoleculeGraph,
+  atomIds: Set<string>,
+  bondIds: Set<string>,
+  color: string | undefined
+): MoleculeGraph {
+  if (atomIds.size === 0 && bondIds.size === 0) return graph;
+  return {
+    ...graph,
+    atoms: graph.atoms.map((a) => (atomIds.has(a.id) ? { ...a, color } : a)),
+    bonds: graph.bonds.map((b) => (bondIds.has(b.id) ? { ...b, color } : b)),
+  };
+}
+
+/**
+ * Derive the exact set of selected bonds from a set of selected atoms so bond highlights
+ * never drift out of sync during Shift+click / Shift+drag selection toggling.
+ */
+export function deriveSelectedBonds(graph: MoleculeGraph, atomIds: Set<string>): Set<string> {
+  const bonds = new Set<string>();
+  for (const b of graph.bonds) {
+    if (atomIds.has(b.from) && atomIds.has(b.to)) {
+      bonds.add(b.id);
+    }
+  }
+  return bonds;
+}
+
+/**
+ * Merge a marquee/lasso selection with the existing selection:
+ * - When shiftToggle is true: symmetric difference (XOR) — newly enclosed unselected atoms
+ *   are added to the selection, while already-selected atoms inside the dragged region are deselected.
+ * - When shiftToggle is false: replaces the selection with draggedAtoms.
+ * Always recomputes selected bonds cleanly from the resulting selected atoms.
+ */
+export function mergeSelectionToggle(
+  currentAtoms: Set<string>,
+  draggedAtoms: Set<string>,
+  shiftToggle: boolean,
+  graph: MoleculeGraph
+): { atoms: Set<string>; bonds: Set<string> } {
+  const nextAtoms = shiftToggle ? new Set(currentAtoms) : new Set<string>();
+  if (shiftToggle) {
+    for (const aid of draggedAtoms) {
+      if (nextAtoms.has(aid)) nextAtoms.delete(aid);
+      else nextAtoms.add(aid);
+    }
+  } else {
+    for (const aid of draggedAtoms) {
+      nextAtoms.add(aid);
+    }
+  }
+  return {
+    atoms: nextAtoms,
+    bonds: deriveSelectedBonds(graph, nextAtoms),
   };
 }
 
 /**
  * Smart erase for a single atom:
  * - If the atom is attached to the structure (degree >= 1) AND displays a heteroatom,
- *   functional group, formal charge, or explicit Carbon label, strip the label/group
- *   back to a skeletal Carbon so the underlying carbon chain remains intact.
+ *   functional group, formal charge, radical, manual chiral mark, or explicit Carbon label,
+ *   strip those back to a skeletal Carbon so the underlying carbon chain remains intact.
  * - Otherwise (plain skeletal Carbon or isolated atom), delete the atom and its bonds.
  */
 export function eraseAtomSmart(graph: MoleculeGraph, atomId: string): MoleculeGraph {
@@ -352,6 +439,8 @@ export function eraseAtomSmart(graph: MoleculeGraph, atomId: string): MoleculeGr
     Boolean(target.superatom) ||
     target.element !== 'C' ||
     target.charge !== 0 ||
+    Boolean(target.radical) ||
+    Boolean(target.chiralMark) ||
     Boolean(target.showLabel);
 
   if (degree >= 1 && isLabeled) {
@@ -359,7 +448,16 @@ export function eraseAtomSmart(graph: MoleculeGraph, atomId: string): MoleculeGr
       ...graph,
       atoms: graph.atoms.map((a) =>
         a.id === atomId
-          ? { ...a, element: 'C', superatom: undefined, charge: 0, showLabel: false }
+          ? {
+              ...a,
+              element: 'C',
+              superatom: undefined,
+              charge: 0,
+              chargeStyle: undefined,
+              radical: 0,
+              chiralMark: false,
+              showLabel: false,
+            }
           : a
       ),
     };

@@ -6,11 +6,13 @@ import {
   importMolOrSdf,
   smilesToGraph,
 } from '../core/chemEngine';
+import { I18N } from '../core/i18n';
 import { fromCdxml } from '../core/molfile';
 import { exportToPngBlob, exportToSvgString } from '../core/svgExport';
-import { ExportPayload, MoleculeGraph, StereoLabels } from '../core/types';
+import { ExportPayload, Language, MoleculeGraph, StereoLabels } from '../core/types';
 
 interface ImportModalProps {
+  lang: Language;
   hasExistingWork: boolean;
   useCpkColors: boolean;
   onClose: () => void;
@@ -28,6 +30,7 @@ interface PendingImportPreview {
 }
 
 export const ImportModal: React.FC<ImportModalProps> = ({
+  lang,
   hasExistingWork,
   useCpkColors,
   onClose,
@@ -36,6 +39,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   onImportJson,
   onAddGraph,
 }) => {
+  const t = I18N[lang];
   const [tab, setTab] = useState<'pubchem' | 'smiles' | 'mol' | 'file'>('pubchem');
   const [nameQuery, setNameQuery] = useState('');
   const [searching, setSearching] = useState(false);
@@ -75,7 +79,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         onClose();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'PubChem 검색에 실패했습니다.');
+      setError(err instanceof Error ? err.message : (lang === 'ko' ? 'PubChem 검색에 실패했습니다.' : 'PubChem search failed.'));
     } finally {
       setSearching(false);
     }
@@ -93,7 +97,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         onClose();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'SMILES를 불러오지 못했습니다.');
+      setError(err instanceof Error ? err.message : (lang === 'ko' ? 'SMILES를 불러오지 못했습니다.' : 'Failed to parse SMILES.'));
     }
   };
 
@@ -113,7 +117,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         onClose();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'MOL/SDF 데이터를 불러오지 못했습니다.');
+      setError(err instanceof Error ? err.message : (lang === 'ko' ? 'MOL/SDF 데이터를 불러오지 못했습니다.' : 'Failed to parse MOL/SDF data.'));
     }
   };
 
@@ -129,7 +133,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         if (lower.endsWith('.json')) {
           parsed = JSON.parse(text) as MoleculeGraph;
           if (!Array.isArray(parsed.atoms) || !Array.isArray(parsed.bonds)) {
-            throw new Error('유효한 ChemSketch JSON 형식이 아닙니다.');
+            throw new Error(lang === 'ko' ? '유효한 ChemSketch JSON 형식이 아닙니다.' : 'Invalid ChemSketch JSON format.');
           }
         } else if (lower.endsWith('.cdxml') || text.includes('<CDXML')) {
           parsed = fromCdxml(text);
@@ -157,7 +161,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '파일을 읽지 못했습니다.');
+      setError(err instanceof Error ? err.message : (lang === 'ko' ? '파일을 읽지 못했습니다.' : 'Failed to read file.'));
     }
   };
 
@@ -166,7 +170,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       <div className="modal-backdrop" onClick={onClose}>
         <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
           <div className="modal-header">
-            <h3>구조 미리보기</h3>
+            <h3>{t.importPreviewTitle}</h3>
             <button type="button" className="icon-btn" onClick={onClose}>
               <X size={16} />
             </button>
@@ -188,11 +192,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               dangerouslySetInnerHTML={{ __html: pendingPreview.svg }}
             />
 
-            <p className="import-confirm-prompt">해당 구조를 추가하겠습니까?</p>
+            <p className="import-confirm-prompt">{t.importConfirmPrompt}</p>
 
             <div className="modal-footer">
               <button type="button" className="btn-secondary" onClick={onClose}>
-                아니오
+                {t.noBtn}
               </button>
               <button
                 type="button"
@@ -202,7 +206,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   onClose();
                 }}
               >
-                예
+                {t.yesBtn}
               </button>
             </div>
           </div>
@@ -215,7 +219,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>구조 불러오기 (Import)</h3>
+          <h3>{t.importModalTitle}</h3>
           <button type="button" className="icon-btn" onClick={onClose}>
             <X size={16} />
           </button>
@@ -223,16 +227,16 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
         <div className="modal-tabs">
           <button type="button" className={tab === 'pubchem' ? 'active' : ''} onClick={() => { setTab('pubchem'); setError(null); }}>
-            이름 / CAS 검색
+            {t.importTabPubchem}
           </button>
           <button type="button" className={tab === 'smiles' ? 'active' : ''} onClick={() => { setTab('smiles'); setError(null); }}>
-            SMILES 입력
+            {t.importTabSmiles}
           </button>
           <button type="button" className={tab === 'mol' ? 'active' : ''} onClick={() => { setTab('mol'); setError(null); }}>
-            MOL / SDF
+            {t.importTabMol}
           </button>
           <button type="button" className={tab === 'file' ? 'active' : ''} onClick={() => { setTab('file'); setError(null); }}>
-            파일 업로드
+            {t.importTabFile}
           </button>
         </div>
 
@@ -240,18 +244,18 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
         {tab === 'pubchem' && (
           <form onSubmit={handlePubChemSubmit} className="modal-body">
-            <label className="field-label">화합물 영문명 또는 CAS 번호 (PubChem 실시간 조회)</label>
+            <label className="field-label">{t.importPubchemLabel}</label>
             <input
               type="text"
               className="text-input"
-              placeholder="예: Oseltamivir, Indinavir, Penicillin G, 50-78-2"
+              placeholder={t.importPubchemPlaceholder}
               value={nameQuery}
               onChange={(e) => setNameQuery(e.target.value)}
               disabled={searching}
               autoFocus
             />
             <div className="quick-chips">
-              <span>인기 검색:</span>
+              <span>{t.importPopular}</span>
               <button type="button" onClick={() => setNameQuery('Oseltamivir')}>
                 Oseltamivir
               </button>
@@ -267,11 +271,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             </div>
             <div className="modal-footer">
               <button type="button" className="btn-secondary" onClick={onClose}>
-                취소
+                {t.cancel}
               </button>
               <button type="submit" className="btn-primary" disabled={searching || !nameQuery.trim()}>
                 {searching ? <Loader2 size={14} className="spin" /> : <Search size={14} />}
-                {searching ? 'PubChem 검색 중...' : '검색 후 불러오기'}
+                {searching ? t.importSearching : t.importSearchAndLoad}
               </button>
             </div>
           </form>
@@ -279,17 +283,17 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
         {tab === 'smiles' && (
           <form onSubmit={handleSmilesSubmit} className="modal-body">
-            <label className="field-label">SMILES 문자열 (입체화학 포함 자동 2D 좌표 배치)</label>
+            <label className="field-label">{t.importSmilesLabel}</label>
             <input
               type="text"
               className="text-input mono"
-              placeholder="예: CC(=O)Oc1ccccc1C(=O)O"
+              placeholder={t.importSmilesPlaceholder}
               value={smilesInput}
               onChange={(e) => setSmilesInput(e.target.value)}
               autoFocus
             />
             <div className="quick-chips">
-              <span>빠른 테스트:</span>
+              <span>{t.importQuickTest}</span>
               <button type="button" onClick={() => setSmilesInput('CC(=O)Oc1ccccc1C(=O)O')}>
                 Aspirin
               </button>
@@ -302,10 +306,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             </div>
             <div className="modal-footer">
               <button type="button" className="btn-secondary" onClick={onClose}>
-                취소
+                {t.cancel}
               </button>
               <button type="submit" className="btn-primary">
-                불러오기
+                {t.importLoadBtn}
               </button>
             </div>
           </form>
@@ -313,21 +317,21 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
         {tab === 'mol' && (
           <form onSubmit={handleMolSubmit} className="modal-body">
-            <label className="field-label">MDL MOLfile (V2000/V3000) 또는 SDF 텍스트</label>
+            <label className="field-label">{t.importMolLabel}</label>
             <textarea
               className="textarea-input mono"
               rows={9}
-              placeholder="MOLfile 또는 SDF 블록을 붙여넣으세요..."
+              placeholder={t.importMolPlaceholder}
               value={molInput}
               onChange={(e) => setMolInput(e.target.value)}
               autoFocus
             />
             <div className="modal-footer">
               <button type="button" className="btn-secondary" onClick={onClose}>
-                취소
+                {t.cancel}
               </button>
               <button type="submit" className="btn-primary">
-                불러오기
+                {t.importLoadBtn}
               </button>
             </div>
           </form>
@@ -341,8 +345,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             >
               <FileUp size={28} />
               <div>
-                <strong>파일 선택 (.mol, .sdf, .smi, .json)</strong>
-                <p>ChemDraw, RDKit, DockStudio에서 내보낸 구조 파일을 바로 불러옵니다.</p>
+                <strong>{t.importFileTitle}</strong>
+                <p>{t.importFileDesc}</p>
               </div>
               <input
                 ref={fileInputRef}
@@ -360,6 +364,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 };
 
 interface ExportModalProps {
+  lang: Language;
   graph: MoleculeGraph;
   payload: ExportPayload;
   useCpkColors: boolean;
@@ -383,6 +388,7 @@ function downloadBlob(blob: Blob, filename: string) {
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({
+  lang,
   graph,
   payload,
   useCpkColors,
@@ -393,6 +399,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onSendToHost,
   onClose,
 }) => {
+  const t = I18N[lang];
   const [format, setFormat] = useState<'smiles' | 'mol' | 'sdf' | 'json'>('smiles');
   const [copied, setCopied] = useState(false);
   const [transparentPng, setTransparentPng] = useState(false);
@@ -455,7 +462,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>구조 내보내기 (Export)</h3>
+          <h3>{t.exportModalTitle}</h3>
           <button type="button" className="icon-btn" onClick={onClose}>
             <X size={16} />
           </button>
@@ -482,11 +489,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div className="export-actions-row">
             <button type="button" className="btn-secondary" onClick={handleCopy} disabled={!currentText}>
               {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? '클립보드 복사됨' : '텍스트 복사'}
+              {copied ? t.exportCopiedClipboard : t.exportCopyText}
             </button>
             <button type="button" className="btn-primary" onClick={handleDownloadText} disabled={!currentText}>
               <Download size={14} />
-              .{currentExt} 다운로드
+              {t.exportDownloadExt(currentExt)}
             </button>
             {isEmbedded && onSendToHost && (
               <button
@@ -498,7 +505,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 }}
               >
                 <Send size={14} />
-                DockStudio로 전송
+                {t.exportSendHost}
               </button>
             )}
           </div>
@@ -509,23 +516,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="image-export-left">
               <Image size={16} />
               <div>
-                <strong>이미지 내보내기 (반응식·입체표기 포함)</strong>
+                <strong>{t.exportImageTitle}</strong>
                 <label className="checkbox-inline">
                   <input
                     type="checkbox"
                     checked={transparentPng}
                     onChange={(e) => setTransparentPng(e.target.checked)}
                   />
-                  투명 배경
+                  {t.exportTransparentBg}
                 </label>
               </div>
             </div>
             <div className="image-export-btns">
               <button type="button" className="btn-secondary" onClick={handleDownloadSvg} disabled={!hasContent}>
-                SVG 벡터
+                {t.exportSvgBtn}
               </button>
               <button type="button" className="btn-secondary" onClick={handleDownloadPng} disabled={!hasContent}>
-                PNG 고해상도 (3x)
+                {t.exportPngBtn}
               </button>
             </div>
           </div>

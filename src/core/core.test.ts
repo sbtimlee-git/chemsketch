@@ -17,25 +17,37 @@ import {
   computeRingDragPreview,
   computeRingPlacement,
   createRingDragAnchor,
+  findNearestAnnotation,
   isPointInPolygon,
 } from './geometry';
 import {
   addAnnotation,
   addOrUpdateBond,
+  adjustAtomCharge,
   applyAtomFormula,
   applyRingPreview,
+  applySelectionColor,
   cloneSelection,
   cycleOrSetBond,
   deleteAtomsAndBonds,
+  deriveSelectedBonds,
   eraseAlongSegment,
   eraseAtomSmart,
   flipAtoms,
+  mergeSelectionToggle,
   rotateAtoms,
   setAtomElement,
   setAtomSuperatom,
+  toggleAtomChiralMark,
+  toggleAtomRadical,
 } from './graphOps';
 import { fromCdxml, fromMolfile, toMolfile, toSdf } from './molfile';
-import { computeBondPrimitives, exportToSvgString, getAtomRenderLabel } from './svgExport';
+import {
+  computeAtomSymbolDecorations,
+  computeBondPrimitives,
+  exportToSvgString,
+  getAtomRenderLabel,
+} from './svgExport';
 import { MoleculeGraph } from './types';
 
 describe('ChemSketch Core Chemistry Engine', () => {
@@ -1039,5 +1051,119 @@ describe('ChemSketch Core Chemistry Engine', () => {
     const rd23 = Math.hypot(rb3.x - rb2.x, rb3.y - rb2.y);
     expect(rd01).toBeCloseTo(rd12, 1);
     expect(rd12).toBeCloseTo(rd23, 1);
+  });
+
+  it('merges Shift+Drag selections via XOR (adds new, deselects already-selected) and keeps bond highlights strictly synced', () => {
+    // Chain c0 - c1 - c2 - c3
+    const chain: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 0, y: 0, charge: 0 },
+        { id: 'c1', element: 'C', x: 46, y: 0, charge: 0 },
+        { id: 'c2', element: 'C', x: 92, y: 0, charge: 0 },
+        { id: 'c3', element: 'C', x: 138, y: 0, charge: 0 },
+      ],
+      bonds: [
+        { id: 'b01', from: 'c0', to: 'c1', order: 1, stereo: 'none' },
+        { id: 'b12', from: 'c1', to: 'c2', order: 1, stereo: 'none' },
+        { id: 'b23', from: 'c2', to: 'c3', order: 1, stereo: 'none' },
+      ],
+    };
+
+    // Initial selection: {c0, c1} -> bond {b01}
+    const sel1 = mergeSelectionToggle(new Set(), new Set(['c0', 'c1']), false, chain);
+    expect([...sel1.atoms]).toEqual(['c0', 'c1']);
+    expect([...sel1.bonds]).toEqual(['b01']);
+
+    // Shift+Drag over {c1, c2, c3}: c1 was already selected -> deselected; c2, c3 added!
+    // Resulting atoms: {c0, c2, c3} -> ONLY bond b23 has both endpoints selected (b01 & b12 NOT highlighted!)
+    const sel2 = mergeSelectionToggle(sel1.atoms, new Set(['c1', 'c2', 'c3']), true, chain);
+    expect(sel2.atoms.has('c0')).toBe(true);
+    expect(sel2.atoms.has('c1')).toBe(false);
+    expect(sel2.atoms.has('c2')).toBe(true);
+    expect(sel2.atoms.has('c3')).toBe(true);
+    expect([...sel2.bonds]).toEqual(['b23']);
+
+    // Shift+Click adds c1 back -> all 4 atoms selected -> all 3 bonds cleanly highlighted!
+    const all4 = new Set([...sel2.atoms, 'c1']);
+    const syncedBonds = deriveSelectedBonds(chain, all4);
+    expect(syncedBonds.size).toBe(3);
+  });
+
+  it('applies custom color to selected atoms and bonds, exports colored SVG, and resets cleanly', () => {
+    const ethanol: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 0, y: 0, charge: 0 },
+        { id: 'c1', element: 'C', x: 46, y: 0, charge: 0 },
+        { id: 'o2', element: 'O', x: 92, y: 0, charge: 0 },
+      ],
+      bonds: [
+        { id: 'b01', from: 'c0', to: 'c1', order: 1, stereo: 'none' },
+        { id: 'b12', from: 'c1', to: 'o2', order: 1, stereo: 'none' },
+      ],
+    };
+
+    const colored = applySelectionColor(ethanol, new Set(['c1', 'o2']), new Set(['b12']), '#9333ea');
+    expect(colored.atoms[0].color).toBeUndefined();
+    expect(colored.atoms[1].color).toBe('#9333ea');
+    expect(colored.atoms[2].color).toBe('#9333ea');
+    expect(colored.bonds[0].color).toBeUndefined();
+    expect(colored.bonds[1].color).toBe('#9333ea');
+
+    const svg = exportToSvgString(colored);
+    expect(svg).toContain('stroke="#9333ea"');
+    expect(svg).toContain('fill="#9333ea"');
+
+    const reset = applySelectionColor(colored, new Set(['c1', 'o2']), new Set(['b12']), undefined);
+    expect(reset.atoms[2].color).toBeUndefined();
+    expect(reset.bonds[1].color).toBeUndefined();
+  });
+
+  it('supports circled charges (⊕/⊖), radicals (•) with valence/H adjustment, and manual chiral center marks (*)', () => {
+    let g: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 100, y: 100, charge: 0 },
+        { id: 'c1', element: 'C', x: 146, y: 100, charge: 0 },
+      ],
+      bonds: [{ id: 'b1', from: 'c0', to: 'c1', order: 1, stereo: 'none' }],
+    };
+
+    // 1. Circled positive charge ⊕ on c0
+    g = adjustAtomCharge(g, 'c0', 1, 'circled');
+    expect(g.atoms[0].charge).toBe(1);
+    expect(g.atoms[0].chargeStyle).toBe('circled');
+    const lbl0 = getAtomRenderLabel(g.atoms[0], g, true);
+    const deco0 = computeAtomSymbolDecorations(g.atoms[0], lbl0, g, true);
+    expect(deco0.circledCharge?.text).toBe('+');
+
+    // 2. Radical • on c1: reduces implicit H from 3 (CH3) to 2 (CH2•) -> overall C2H5+•
+    g = toggleAtomRadical(g, 'c1');
+    expect(g.atoms[1].radical).toBe(1);
+    const basic = computeBasicChemistry(g);
+    expect(basic.valenceWarnings).toHaveLength(0);
+    // c0 (C+, 1 bond -> 2 H) + c1 (C•, 1 bond -> 2 H) = C2H4
+    expect(basic.formula).toBe('C₂H₄');
+    const deco1 = computeAtomSymbolDecorations(g.atoms[1], getAtomRenderLabel(g.atoms[1], g, true), g, true);
+    expect(deco1.radicalDots).toHaveLength(1);
+
+    // 3. Manual chiral mark * on c1 renders in SVG even when auto showChiralAsterisks=false
+    g = toggleAtomChiralMark(g, 'c1');
+    expect(g.atoms[1].chiralMark).toBe(true);
+    const svg = exportToSvgString(g, { showChiralAsterisks: false });
+    expect(svg).toContain('>+</text>');
+    expect(svg).toContain('r="2.3"');
+    expect(svg).toContain('>*</text>');
+  });
+
+  it('hits Korean and English text annotations accurately across their full rendered width for single-click editing', () => {
+    const g = addAnnotation(
+      { atoms: [], bonds: [] },
+      { id: 't1', type: 'text', x: 200, y: 150, text: '반응 조건 테스트 85%' }
+    );
+    // Click near center and near the left/right edges of the Korean text label
+    expect(findNearestAnnotation({ x: 200, y: 150 }, g.annotations)?.id).toBe('t1');
+    expect(findNearestAnnotation({ x: 255, y: 152 }, g.annotations)?.id).toBe('t1');
+    expect(findNearestAnnotation({ x: 145, y: 148 }, g.annotations)?.id).toBe('t1');
+    // Far outside does not hit
+    expect(findNearestAnnotation({ x: 400, y: 150 }, g.annotations)).toBeNull();
   });
 });

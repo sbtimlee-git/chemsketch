@@ -9,6 +9,7 @@ import {
   computeRingPlacement,
   createRingDragAnchor,
   dist,
+  estimateAnnotationTextWidth,
   findBondRingCentroids,
   findNearestAnnotation,
   findNearestAtom,
@@ -32,24 +33,35 @@ import {
   cycleOrSetBond,
   deleteAnnotation,
   deleteAtomsAndBonds,
+  deriveSelectedBonds,
   eraseAlongSegment,
   eraseAtomSmart,
   expandSingleSuperatom,
   getSelectionCentroid,
+  mergeSelectionToggle,
   nextId,
   rotateAtoms,
   setAtomElement,
   setAtomSuperatom,
+  toggleAtomChiralMark,
+  toggleAtomRadical,
   translateAnnotation,
   translateAtoms,
   updateAnnotation,
 } from '../core/graphOps';
 import { FUNCTIONAL_GROUPS } from '../core/functionalGroups';
-import { computeBondPrimitives, getAtomRenderLabel, RenderAtomLabel } from '../core/svgExport';
+import { I18N } from '../core/i18n';
+import {
+  computeAtomSymbolDecorations,
+  computeBondPrimitives,
+  getAtomRenderLabel,
+  RenderAtomLabel,
+} from '../core/svgExport';
 import {
   BondOrder,
   BondStereo,
   CanvasAnnotation,
+  Language,
   MoleculeGraph,
   Point,
   RingTemplateId,
@@ -65,6 +77,7 @@ export interface ViewportState {
 }
 
 interface SketchCanvasProps {
+  lang: Language;
   graph: MoleculeGraph;
   activeTool: ToolType;
   selectedElement: string;
@@ -148,11 +161,12 @@ interface RotateDragState {
 interface MarqueeState {
   start: Point;
   current: Point;
+  shiftToggle: boolean;
 }
 
 interface LassoState {
   points: Point[];
-  additive: boolean;
+  shiftToggle: boolean;
 }
 
 interface PanDragState {
@@ -214,6 +228,7 @@ function getBondParams(tool: ToolType): { order: BondOrder; stereo: BondStereo }
 }
 
 export const SketchCanvas: React.FC<SketchCanvasProps> = ({
+  lang,
   graph,
   activeTool,
   selectedElement,
@@ -232,6 +247,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   onToolChange,
   onCommitGraph,
 }) => {
+  const t = I18N[lang];
   const svgRef = useRef<SVGSVGElement | null>(null);
   const eraseDragRef = useRef<EraseDragState | null>(null);
   const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
@@ -525,6 +541,30 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     }
 
     if (activeTool === 'text') {
+      const clickedAnn = findNearestAnnotation(worldPt, displayGraph.annotations);
+      if (clickedAnn?.type === 'text') {
+        setAnnEditor({
+          mode: 'edit-text',
+          annId: clickedAnn.id,
+          worldPos: { x: clickedAnn.x, y: clickedAnn.y },
+          text: clickedAnn.text,
+          textBelow: '',
+        });
+        return;
+      }
+      if (clickedAnn?.type === 'arrow') {
+        setAnnEditor({
+          mode: 'edit-arrow',
+          annId: clickedAnn.id,
+          worldPos: {
+            x: (clickedAnn.x1 + clickedAnn.x2) / 2,
+            y: (clickedAnn.y1 + clickedAnn.y2) / 2,
+          },
+          text: clickedAnn.labelAbove ?? '',
+          textBelow: clickedAnn.labelBelow ?? '',
+        });
+        return;
+      }
       const nearAtom = hitAtom ?? findNearestAtom(worldPt, displayGraph.atoms, ATOM_HIT_RADIUS + 4);
       if (nearAtom) {
         const prefill = nearAtom.superatom
@@ -582,10 +622,35 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    // Charge tools
-    if (activeTool === 'charge-plus' || activeTool === 'charge-minus') {
+    // Symbol tools: Charges (+, −, ⊕, ⊖), Radical (•), Manual Chiral Center (*)
+    if (
+      activeTool === 'charge-plus' ||
+      activeTool === 'charge-minus' ||
+      activeTool === 'charge-circle-plus' ||
+      activeTool === 'charge-circle-minus'
+    ) {
       if (hitAtom) {
-        onCommitGraph(adjustAtomCharge(displayGraph, hitAtom.id, activeTool === 'charge-plus' ? 1 : -1));
+        const delta: 1 | -1 =
+          activeTool === 'charge-plus' || activeTool === 'charge-circle-plus' ? 1 : -1;
+        const style =
+          activeTool === 'charge-circle-plus' || activeTool === 'charge-circle-minus'
+            ? 'circled'
+            : 'plain';
+        onCommitGraph(adjustAtomCharge(displayGraph, hitAtom.id, delta, style));
+      }
+      return;
+    }
+
+    if (activeTool === 'radical') {
+      if (hitAtom) {
+        onCommitGraph(toggleAtomRadical(displayGraph, hitAtom.id));
+      }
+      return;
+    }
+
+    if (activeTool === 'chiral-mark') {
+      if (hitAtom) {
+        onCommitGraph(toggleAtomChiralMark(displayGraph, hitAtom.id));
       }
       return;
     }
@@ -693,32 +758,59 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       }
 
       if (hitAtom) {
-        let nextSel = new Set(selectedAtomIds);
-        let nextBonds = new Set(selectedBondIds);
         if (e.shiftKey) {
+          const nextSel = new Set(selectedAtomIds);
           if (nextSel.has(hitAtom.id)) nextSel.delete(hitAtom.id);
           else nextSel.add(hitAtom.id);
-        } else if (!nextSel.has(hitAtom.id)) {
-          nextSel = new Set([hitAtom.id]);
-          nextBonds = new Set();
+          onSelectionChange(nextSel, deriveSelectedBonds(displayGraph, nextSel));
+        } else {
+          let nextSel = new Set(selectedAtomIds);
+          if (!nextSel.has(hitAtom.id)) {
+            nextSel = new Set([hitAtom.id]);
+            onSelectionChange(nextSel, new Set());
+          }
+          setMoveDrag({
+            startWorld: worldPt,
+            baseGraph: displayGraph,
+            movingAtomIds: nextSel,
+            moved: false,
+          });
         }
-        onSelectionChange(nextSel, nextBonds);
-        setMoveDrag({
-          startWorld: worldPt,
-          baseGraph: displayGraph,
-          movingAtomIds: nextSel,
-          moved: false,
-        });
       } else if (hitBond) {
-        const nextAtoms = new Set([hitBond.from, hitBond.to]);
-        const nextBonds = new Set([hitBond.id]);
-        onSelectionChange(nextAtoms, nextBonds);
-        setMoveDrag({
-          startWorld: worldPt,
-          baseGraph: displayGraph,
-          movingAtomIds: nextAtoms,
-          moved: false,
-        });
+        if (e.shiftKey) {
+          const nextAtoms = new Set(selectedAtomIds);
+          const alreadySelected = selectedBondIds.has(hitBond.id);
+          if (alreadySelected) {
+            const remainingBonds = new Set(selectedBondIds);
+            remainingBonds.delete(hitBond.id);
+            for (const endId of [hitBond.from, hitBond.to]) {
+              const hasOtherSelectedBond = displayGraph.bonds.some(
+                (b) => remainingBonds.has(b.id) && (b.from === endId || b.to === endId)
+              );
+              if (!hasOtherSelectedBond) {
+                nextAtoms.delete(endId);
+              }
+            }
+            onSelectionChange(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms));
+          } else {
+            nextAtoms.add(hitBond.from);
+            nextAtoms.add(hitBond.to);
+            onSelectionChange(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms));
+          }
+        } else {
+          const nextAtoms = selectedBondIds.has(hitBond.id)
+            ? new Set(selectedAtomIds)
+            : new Set([hitBond.from, hitBond.to]);
+          if (!selectedBondIds.has(hitBond.id)) {
+            onSelectionChange(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms));
+          }
+          setMoveDrag({
+            startWorld: worldPt,
+            baseGraph: displayGraph,
+            movingAtomIds: nextAtoms,
+            moved: false,
+          });
+        }
       } else if (hitAnn) {
         onSelectionChange(new Set(), new Set());
         setMoveAnn({
@@ -732,9 +824,9 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           onSelectionChange(new Set(), new Set());
         }
         if (activeTool === 'lasso') {
-          setLasso({ points: [worldPt], additive: e.shiftKey });
+          setLasso({ points: [worldPt], shiftToggle: e.shiftKey });
         } else {
-          setMarquee({ start: worldPt, current: worldPt });
+          setMarquee({ start: worldPt, current: worldPt, shiftToggle: e.shiftKey });
         }
       }
     }
@@ -1086,19 +1178,19 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       const minY = Math.min(marquee.start.y, marquee.current.y);
       const maxY = Math.max(marquee.start.y, marquee.current.y);
       if (maxX - minX > 4 || maxY - minY > 4) {
-        const pickedAtoms = new Set<string>();
+        const draggedAtoms = new Set<string>();
         for (const a of displayGraph.atoms) {
           if (a.x >= minX && a.x <= maxX && a.y >= minY && a.y <= maxY) {
-            pickedAtoms.add(a.id);
+            draggedAtoms.add(a.id);
           }
         }
-        const pickedBonds = new Set<string>();
-        for (const b of displayGraph.bonds) {
-          if (pickedAtoms.has(b.from) && pickedAtoms.has(b.to)) {
-            pickedBonds.add(b.id);
-          }
-        }
-        onSelectionChange(pickedAtoms, pickedBonds);
+        const { atoms, bonds } = mergeSelectionToggle(
+          selectedAtomIds,
+          draggedAtoms,
+          marquee.shiftToggle,
+          displayGraph
+        );
+        onSelectionChange(atoms, bonds);
       }
       setMarquee(null);
       return;
@@ -1106,19 +1198,19 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
     if (lasso) {
       if (lasso.points.length >= 3) {
-        const pickedAtoms = lasso.additive ? new Set(selectedAtomIds) : new Set<string>();
+        const draggedAtoms = new Set<string>();
         for (const a of displayGraph.atoms) {
           if (isPointInPolygon(a, lasso.points)) {
-            pickedAtoms.add(a.id);
+            draggedAtoms.add(a.id);
           }
         }
-        const pickedBonds = new Set<string>();
-        for (const b of displayGraph.bonds) {
-          if (pickedAtoms.has(b.from) && pickedAtoms.has(b.to)) {
-            pickedBonds.add(b.id);
-          }
-        }
-        onSelectionChange(pickedAtoms, pickedBonds);
+        const { atoms, bonds } = mergeSelectionToggle(
+          selectedAtomIds,
+          draggedAtoms,
+          lasso.shiftToggle,
+          displayGraph
+        );
+        onSelectionChange(atoms, bonds);
       }
       setLasso(null);
     }
@@ -1212,7 +1304,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       } else {
         setAnnEditor({
           ...annEditor,
-          error: '인식되지 않는 화학식입니다 (예: OMe, NH2, COOH, Cl, Et, Ph)',
+          error: t.editorFormulaError,
         });
       }
       return;
@@ -1272,28 +1364,40 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
   const rotateAngleDeg = rotateDrag ? Math.round((rotateDrag.currentDeltaRad * 180) / Math.PI) : 0;
 
+  const asteriskAtomIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (showChiralAsterisks) {
+      for (const aid of stereoLabels.chiralAtomIds) ids.add(aid);
+    }
+    for (const a of displayGraph.atoms) {
+      if (a.chiralMark) ids.add(a.id);
+    }
+    return ids;
+  }, [showChiralAsterisks, stereoLabels.chiralAtomIds, displayGraph.atoms]);
+
   const renderAnnotation = (ann: CanvasAnnotation) => {
     const isHov = hoveredAnnId === ann.id;
     const hColor = activeTool === 'erase' ? '#ef4444' : '#2563eb';
     if (ann.type === 'plus') {
+      const c = ann.color ?? '#0f172a';
       return (
         <g key={ann.id}>
           {isHov && <circle cx={ann.x} cy={ann.y} r={14} fill={hColor} opacity={0.16} />}
-          <line x1={ann.x - 8} y1={ann.y} x2={ann.x + 8} y2={ann.y} stroke="#0f172a" strokeWidth={2.2} strokeLinecap="round" />
-          <line x1={ann.x} y1={ann.y - 8} x2={ann.x} y2={ann.y + 8} stroke="#0f172a" strokeWidth={2.2} strokeLinecap="round" />
+          <line x1={ann.x - 8} y1={ann.y} x2={ann.x + 8} y2={ann.y} stroke={c} strokeWidth={2.2} strokeLinecap="round" />
+          <line x1={ann.x} y1={ann.y - 8} x2={ann.x} y2={ann.y + 8} stroke={c} strokeWidth={2.2} strokeLinecap="round" />
         </g>
       );
     }
     if (ann.type === 'text') {
-      const estW = Math.max(28, ann.text.length * 8.4 + 10);
+      const estW = estimateAnnotationTextWidth(ann.text);
       return (
-        <g key={ann.id}>
+        <g key={ann.id} data-text-ann={ann.id}>
           {isHov && (
             <rect
               x={ann.x - estW / 2 - 4}
-              y={ann.y - 12}
+              y={ann.y - 13}
               width={estW + 8}
-              height={24}
+              height={26}
               rx={6}
               fill={hColor}
               fillOpacity={0.14}
@@ -1308,7 +1412,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             fontFamily="Inter, system-ui, sans-serif"
             fontSize="13.5"
             fontWeight="600"
-            fill="#1e293b"
+            fill={ann.color ?? '#1e293b'}
             style={{ userSelect: 'none' }}
           >
             {ann.text}
@@ -1316,6 +1420,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         </g>
       );
     }
+    const c = ann.color ?? '#0f172a';
     const dx = ann.x2 - ann.x1;
     const dy = ann.y2 - ann.y1;
     const len = Math.hypot(dx, dy) || 1;
@@ -1347,11 +1452,11 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           y1={ann.y1}
           x2={ann.x2 - ux * 6}
           y2={ann.y2 - uy * 6}
-          stroke="#0f172a"
+          stroke={c}
           strokeWidth={2}
           strokeLinecap="round"
         />
-        <polygon points={poly} fill="#0f172a" />
+        <polygon points={poly} fill={c} />
         {ann.labelAbove && (
           <text
             x={midX}
@@ -1428,6 +1533,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             const isHovered = hoveredBondId === bond.id;
             const isSelected = selectedBondIds.has(bond.id);
             const highlightColor = activeTool === 'erase' ? '#ef4444' : '#3b82f6';
+            const bondStroke = bond.color ?? '#0f172a';
 
             return (
               <g key={bond.id}>
@@ -1444,7 +1550,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                   />
                 )}
                 {prim.wedgePolygon && (
-                  <polygon points={prim.wedgePolygon} fill="#0f172a" />
+                  <polygon points={prim.wedgePolygon} fill={bondStroke} />
                 )}
                 {prim.lines.map((ln, idx) => (
                   <line
@@ -1453,7 +1559,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                     y1={ln.y1}
                     x2={ln.x2}
                     y2={ln.y2}
-                    stroke="#0f172a"
+                    stroke={bondStroke}
                     strokeWidth={ln.strokeWidth ?? 2}
                     strokeLinecap="round"
                   />
@@ -1465,6 +1571,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           {/* 2. Render Atoms */}
           {displayGraph.atoms.map((atom) => {
             const lbl = atomLabels.get(atom.id)!;
+            const deco = computeAtomSymbolDecorations(atom, lbl, displayGraph, useCpkColors);
             const isHovered = hoveredAtomId === atom.id;
             const isSelected = selectedAtomIds.has(atom.id);
             const hasWarning = warningAtomSet.has(atom.id);
@@ -1555,6 +1662,47 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                     )}
                   </text>
                 )}
+
+                {deco.circledCharge && (
+                  <g
+                    data-circled-charge={atom.id}
+                    style={{ userSelect: 'none', pointerEvents: 'none' }}
+                  >
+                    <circle
+                      cx={deco.circledCharge.x}
+                      cy={deco.circledCharge.y}
+                      r={deco.circledCharge.r}
+                      fill="#ffffff"
+                      stroke={deco.circledCharge.color}
+                      strokeWidth={1.25}
+                    />
+                    <text
+                      x={deco.circledCharge.x}
+                      y={deco.circledCharge.y + 3.3}
+                      textAnchor="middle"
+                      fontFamily="Inter, system-ui, sans-serif"
+                      fontSize={deco.circledCharge.text.length > 1 ? '8.2' : '9.8'}
+                      fontWeight="750"
+                      fill={deco.circledCharge.color}
+                    >
+                      {deco.circledCharge.text}
+                    </text>
+                  </g>
+                )}
+
+                {deco.radicalDots.map((dot, idx) => (
+                  <circle
+                    key={`rad_${idx}`}
+                    data-radical-dot={atom.id}
+                    cx={dot.x}
+                    cy={dot.y}
+                    r={2.4}
+                    fill={dot.color}
+                    stroke="#ffffff"
+                    strokeWidth={1}
+                    style={{ pointerEvents: 'none' }}
+                  />
+                ))}
               </g>
             );
           })}
@@ -1566,8 +1714,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                 const a = atomMap.get(aid);
                 if (!a) return null;
                 const openAng = computeOptimalSproutAngle(aid, displayGraph);
-                const hasAsterisk =
-                  showChiralAsterisks && stereoLabels.chiralAtomIds.includes(aid);
+                const hasAsterisk = asteriskAtomIds.has(aid);
                 const distR = hasAsterisk ? 25 : 16;
                 const sx = a.x + Math.cos(openAng) * distR;
                 const sy = a.y + Math.sin(openAng) * distR + 3.5;
@@ -1618,9 +1765,9 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             </g>
           )}
 
-          {showChiralAsterisks && stereoLabels.chiralAtomIds.length > 0 && (
+          {asteriskAtomIds.size > 0 && (
             <g style={{ pointerEvents: 'none', userSelect: 'none' }}>
-              {stereoLabels.chiralAtomIds.map((aid) => {
+              {[...asteriskAtomIds].map((aid) => {
                 const a = atomMap.get(aid);
                 if (!a) return null;
                 const openAng = computeOptimalSproutAngle(aid, displayGraph);
@@ -1636,7 +1783,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                     fontFamily="Inter, system-ui, sans-serif"
                     fontSize="16"
                     fontWeight="800"
-                    fill="#e11d48"
+                    fill={a.color ?? '#e11d48'}
                     stroke="#ffffff"
                     strokeWidth={3}
                     paintOrder="stroke"
@@ -1714,7 +1861,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                 onPointerDown={handleRotateHandlePointerDown}
                 style={{ cursor: 'grab' }}
               >
-                <title>드래그하여 선택 영역 회전 (Shift: 15° 스냅)</title>
+                <title>{t.rotateHandleTooltip}</title>
                 <circle cx={0} cy={0} r={10} fill="#2563eb" stroke="#ffffff" strokeWidth={2} />
                 <path
                   d="M -3.5 -1 A 4 4 0 1 1 2.2 3.4 M 2.5 -3.6 L 3.8 -0.8 L 0.9 -0.6"
@@ -1942,20 +2089,22 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         >
           <div className="inline-ann-title">
             {annEditor.mode === 'atom-formula'
-              ? '화학식 / 작용기 입력'
+              ? t.editorAtomFormulaTitle
               : annEditor.mode === 'edit-arrow'
-              ? '반응 조건 편집 (화살표 위/아래)'
-              : '텍스트 주석 입력'}
+              ? t.editorArrowTitle
+              : annEditor.mode === 'edit-text'
+              ? t.editorEditTextTitle
+              : t.editorTextTitle}
           </div>
           <input
             type="text"
             className="text-input"
             placeholder={
               annEditor.mode === 'atom-formula'
-                ? '예: OMe, NH2, COOH, Cl, Et, Ph'
+                ? t.editorAtomPlaceholder
                 : annEditor.mode === 'edit-arrow'
-                ? '위쪽 조건 (예: Pd/C, H₂)'
-                : '텍스트 입력 (예: 85% yield)'
+                ? t.editorArrowAbovePlaceholder
+                : t.editorTextPlaceholder
             }
             value={annEditor.text}
             onChange={(e) => setAnnEditor({ ...annEditor, text: e.target.value, error: undefined })}
@@ -1968,12 +2117,25 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             <input
               type="text"
               className="text-input"
-              placeholder="아래쪽 조건 (예: EtOH, rt, 2h)"
+              placeholder={t.editorArrowBelowPlaceholder}
               value={annEditor.textBelow}
               onChange={(e) => setAnnEditor({ ...annEditor, textBelow: e.target.value })}
             />
           )}
           <div className="inline-ann-actions">
+            {annEditor.mode === 'edit-text' && annEditor.annId && (
+              <button
+                type="button"
+                className="mini-btn"
+                style={{ color: '#dc2626', marginRight: 'auto' }}
+                onClick={() => {
+                  onCommitGraph(deleteAnnotation(displayGraph, annEditor.annId!));
+                  setAnnEditor(null);
+                }}
+              >
+                {t.deleteText}
+              </button>
+            )}
             {annEditor.mode === 'atom-formula' && annEditor.error && annEditor.text.trim() && (
               <button
                 type="button"
@@ -1991,14 +2153,14 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                   setAnnEditor(null);
                 }}
               >
-                주석으로 추가
+                {t.editorAddAsNote}
               </button>
             )}
             <button type="button" className="mini-btn" onClick={() => setAnnEditor(null)}>
-              취소
+              {t.cancel}
             </button>
             <button type="submit" className="mini-btn primary-mini">
-              적용
+              {t.apply}
             </button>
           </div>
         </form>
@@ -2007,10 +2169,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       {/* Empty canvas onboarding overlay */}
       {displayGraph.atoms.length === 0 && annotations.length === 0 && (
         <div className="empty-hint" style={{ pointerEvents: 'none' }}>
-          <div className="empty-hint-title">캔버스를 클릭하거나 드래그하여 구조를 그리세요</div>
-          <div className="empty-hint-sub">
-            결합선·고리 클릭 후 드래그로 각도 조절 · 우클릭: 지우개↔단일결합 · 지우개 드래그 연속 삭제
-          </div>
+          <div className="empty-hint-title">{t.emptyHintTitle}</div>
+          <div className="empty-hint-sub">{t.emptyHintSub}</div>
         </div>
       )}
     </div>

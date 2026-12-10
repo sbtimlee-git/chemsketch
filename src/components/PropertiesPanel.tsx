@@ -8,9 +8,11 @@ import {
   IupacLookupResult,
   MoleculeComponentEntry,
 } from '../core/chemEngine';
-import { MoleculeProperties } from '../core/types';
+import { I18N } from '../core/i18n';
+import { Language, MoleculeProperties } from '../core/types';
 
 interface PropertiesPanelProps {
+  lang: Language;
   components: MoleculeComponentEntry[];
   showChiralAsterisks: boolean;
   onToggleChiralAsterisks: () => void;
@@ -35,6 +37,7 @@ const EMPTY_PROPS: MoleculeProperties = {
 };
 
 interface MoleculePropertyCardProps {
+  lang: Language;
   title: string;
   properties: MoleculeProperties;
   isMulti: boolean;
@@ -44,6 +47,7 @@ interface MoleculePropertyCardProps {
 }
 
 const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
+  lang,
   title,
   properties,
   isMulti,
@@ -51,6 +55,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
   onToggleChiralAsterisks,
   onFocusClick,
 }) => {
+  const t = I18N[lang];
   const [copiedSmiles, setCopiedSmiles] = useState(false);
   const [copiedIupac, setCopiedIupac] = useState(false);
   const [copiedCas, setCopiedCas] = useState<string | null>(null);
@@ -77,6 +82,13 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
     [properties]
   );
   const violatedRules = useMemo(() => ro5Rules.filter((r) => !r.passed), [ro5Rules]);
+
+  const ro5RuleLabel = (key: 'mw' | 'clogp' | 'hbd' | 'hba'): string => {
+    if (key === 'mw') return t.ro5LabelMw;
+    if (key === 'clogp') return t.ro5LabelClogp;
+    if (key === 'hbd') return t.ro5LabelHbd;
+    return t.ro5LabelHba;
+  };
 
   useEffect(() => {
     const smi = properties.smiles.trim();
@@ -118,7 +130,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
       } catch (err) {
         if (activeSmilesRef.current !== smi) return;
         setIupacResult(null);
-        setIupacError(err instanceof Error ? err.message : 'IUPAC 이름을 불러오지 못했습니다.');
+        setIupacError(err instanceof Error ? err.message : t.iupacCannotGenerate);
       } finally {
         if (activeSmilesRef.current === smi) {
           setIupacLoading(false);
@@ -127,7 +139,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
     }, 650);
 
     return () => window.clearTimeout(timer);
-  }, [properties.smiles]);
+  }, [properties.smiles, t.iupacCannotGenerate]);
 
   const handleCopySmiles = async () => {
     if (!properties.smiles) return;
@@ -180,7 +192,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
       setCasResult(res);
       setCasSearched(true);
     } catch (err) {
-      setCasError(err instanceof Error ? err.message : 'CAS 번호 검색에 실패했습니다.');
+      setCasError(err instanceof Error ? err.message : t.casNoMatch);
     } finally {
       setCasLoading(false);
     }
@@ -206,7 +218,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
             type="button"
             className="mol-card-title-btn"
             onClick={onFocusClick}
-            title="클릭하여 캔버스에서 이 분자 선택"
+            title={t.molCardSelectTitle}
           >
             {title}
           </button>
@@ -227,7 +239,9 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
             aria-expanded={ro5Expanded}
           >
             <span>
-              Ro5: {properties.lipinskiViolations === 0 ? 'Pass' : `${properties.lipinskiViolations} 위반`}
+              {properties.lipinskiViolations === 0
+                ? t.ro5Pass
+                : t.ro5Violations(properties.lipinskiViolations)}
             </span>
             {ro5Expanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
           </button>
@@ -243,15 +257,15 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
         >
           <div className="ro5-tooltip-title">
             {violatedRules.length > 0
-              ? `Lipinski Ro5 위반 항목 (${violatedRules.length}개)`
-              : 'Lipinski Rule of 5 모두 통과'}
+              ? t.ro5TooltipViolations(violatedRules.length)
+              : t.ro5TooltipAllPass}
           </div>
           {violatedRules.length > 0 ? (
             <ul className="ro5-tooltip-list">
               {violatedRules.map((r) => (
                 <li key={r.key}>
-                  <strong>{r.label}</strong>: {r.valueText}{' '}
-                  <span className="ro5-limit">(기준 {r.limitText} 초과)</span>
+                  <strong>{ro5RuleLabel(r.key)}</strong>: {r.valueText}{' '}
+                  <span className="ro5-limit">{t.ro5Exceeds(r.limitText)}</span>
                 </li>
               ))}
             </ul>
@@ -260,28 +274,28 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
               MW ≤ 500 · cLogP ≤ 5.0 · HBD ≤ 5 · HBA ≤ 10
             </div>
           )}
-          <div className="ro5-tooltip-hint">클릭하면 항목별 Pass / Fail 상세 보기</div>
+          <div className="ro5-tooltip-hint">{t.ro5ClickHint}</div>
         </div>
       )}
 
-      {/* Click-expanded per-item Ro5 Pass/Fail checklist */}
+      {/* Click-expanded Per-Criterion Pass/Fail Breakdown */}
       {ro5Expanded && ro5Rules.length > 0 && (
-        <div className="ro5-breakdown">
-          <div className="ro5-breakdown-header">
-            <span>Lipinski Rule of 5 항목별 평가</span>
-            <span className="ro5-summary">
+        <div className="ro5-detail-box">
+          <div className="ro5-detail-header">
+            <span>{t.ro5DetailTitle}</span>
+            <span className="ro5-detail-summary">
               {ro5Rules.filter((r) => r.passed).length}/{ro5Rules.length} Pass
             </span>
           </div>
-          <div className="ro5-rows">
-            {ro5Rules.map((rule) => (
-              <div key={rule.key} className={`ro5-row ${rule.passed ? 'is-pass' : 'is-fail'}`}>
-                <span className="ro5-row-label">{rule.label}</span>
+          <div className="ro5-detail-list">
+            {ro5Rules.map((r) => (
+              <div key={r.key} className={`ro5-row ${r.passed ? 'is-pass' : 'is-fail'}`}>
+                <span className="ro5-row-label">{ro5RuleLabel(r.key)}</span>
                 <span className="ro5-row-val mono">
-                  {rule.valueText} <span className="ro5-row-limit">({rule.limitText})</span>
+                  {r.valueText} <span className="ro5-row-limit">({r.limitText})</span>
                 </span>
-                <span className={`ro5-pill ${rule.passed ? 'ro5-pill-pass' : 'ro5-pill-fail'}`}>
-                  {rule.passed ? 'Pass' : 'Fail'}
+                <span className={`ro5-pill ${r.passed ? 'ro5-pill-pass' : 'ro5-pill-fail'}`}>
+                  {r.passed ? 'Pass' : 'Fail'}
                 </span>
               </div>
             ))}
@@ -293,7 +307,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
         <div className="formula-top">
           <div className="formula-value">{properties.formula}</div>
           {(chiralCount > 0 || ezCount > 0) && (
-            <span className="stereo-chip" title="IUPAC CIP 입체 중심 / E·Z 이중결합">
+            <span className="stereo-chip" title={t.stereoChipTitle}>
               {chiralCount > 0 ? `R/S: ${chiralCount}` : ''}
               {chiralCount > 0 && ezCount > 0 ? ' · ' : ''}
               {ezCount > 0 ? `E/Z: ${ezCount}` : ''}
@@ -302,14 +316,14 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
         </div>
         <div className="mw-row">
           <div>
-            <div className="metric-label">분자량 (MW)</div>
+            <div className="metric-label">{t.mwLabel}</div>
             <div className="metric-value">
               {properties.molecularWeight > 0 ? `${properties.molecularWeight.toFixed(2)}` : '—'}
               {properties.molecularWeight > 0 && <span className="metric-unit"> g/mol</span>}
             </div>
           </div>
           <div>
-            <div className="metric-label">정확 질량 (Exact)</div>
+            <div className="metric-label">{t.exactMassLabel}</div>
             <div className="metric-value mono">
               {properties.exactMass > 0 ? properties.exactMass.toFixed(4) : '—'}
             </div>
@@ -322,7 +336,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
           <div className="chiral-center-info">
             <span className="chiral-star-dot">*</span>
             <span>
-              Chiral Center <strong>{chiralCenterCount}개</strong>
+              <strong>{t.chiralCenterCount(chiralCenterCount)}</strong>
             </span>
           </div>
           <button
@@ -330,24 +344,24 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
             className={`chiral-toggle-btn ${showChiralAsterisks ? 'active' : ''}`}
             onClick={onToggleChiralAsterisks}
             aria-pressed={showChiralAsterisks}
-            title="캔버스의 모든 Chiral Center 옆에 별표(*) 표시 토글"
+            title={t.chiralToggleTooltip}
           >
-            {showChiralAsterisks ? '* 표시 중' : '* 표시'}
+            {showChiralAsterisks ? t.chiralShowingBtn : t.chiralShowBtn}
           </button>
         </div>
       )}
 
       <div className="stats-grid">
         <div className="stat-cell">
-          <span className="stat-k">Heavy</span>
+          <span className="stat-k">{t.statHeavy}</span>
           <span className="stat-v">{properties.heavyAtomCount}</span>
         </div>
         <div className="stat-cell">
-          <span className="stat-k">결합</span>
+          <span className="stat-k">{t.statBonds}</span>
           <span className="stat-v">{properties.bondCount}</span>
         </div>
         <div className="stat-cell">
-          <span className="stat-k">고리</span>
+          <span className="stat-k">{t.statRings}</span>
           <span className="stat-v">{properties.ringCount}</span>
         </div>
         <div className="stat-cell">
@@ -376,7 +390,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
         <div className="warning-box">
           <AlertTriangle size={14} />
           <div>
-            <strong>원자가 경고 ({properties.valenceWarnings.length})</strong>
+            <strong>{t.valenceWarningTitle(properties.valenceWarnings.length)}</strong>
             <div className="warning-detail">{properties.valenceWarnings[0].message}</div>
           </div>
         </div>
@@ -391,14 +405,13 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
             className="mini-btn"
             onClick={handleCopySmiles}
             disabled={!properties.smiles}
-            title="입체 SMILES 복사"
           >
             {copiedSmiles ? <Check size={12} /> : <Copy size={12} />}
-            {copiedSmiles ? '복사됨' : '복사'}
+            {copiedSmiles ? t.copiedShort : t.copyShort}
           </button>
         </div>
         <div className="smiles-text" title={properties.smiles}>
-          {properties.smiles || '구조를 그리면 입체 SMILES가 자동 생성됩니다.'}
+          {properties.smiles || (lang === 'ko' ? '구조를 그리면 입체 SMILES가 자동 생성됩니다.' : 'Draw a structure to auto-generate Isomeric SMILES.')}
         </div>
       </div>
 
@@ -415,20 +428,18 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
               className="mini-btn"
               onClick={handleCopyIupac}
               disabled={!iupacResult?.iupacName}
-              title="IUPAC 이름 복사"
             >
               {copiedIupac ? <Check size={11} /> : <Copy size={11} />}
-              {copiedIupac ? '복사됨' : '복사'}
+              {copiedIupac ? t.copiedShort : t.copyShort}
             </button>
             <button
               type="button"
               className="mini-btn primary-mini"
               onClick={handleSearchCas}
               disabled={!iupacResult?.iupacName || casLoading}
-              title="생성된 IUPAC 이름으로 CAS 번호 조회"
             >
               {casLoading ? <Loader2 size={11} className="spin" /> : <Search size={11} />}
-              CAS 검색
+              {casLoading ? t.iupacSearching : t.iupacSearchCas}
             </button>
           </div>
         </div>
@@ -436,14 +447,14 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
         <div className="iupac-text">
           {iupacLoading ? (
             <span className="iupac-muted">
-              <Loader2 size={12} className="spin" /> IUPAC 이름 생성 중...
+              <Loader2 size={12} className="spin" /> {t.iupacGenerating}
             </span>
           ) : iupacResult ? (
             iupacResult.iupacName
           ) : iupacError ? (
-            <span className="iupac-muted">{iupacError}</span>
+            <span className="iupac-muted">{t.iupacCannotGenerate}</span>
           ) : (
-            <span className="iupac-muted">구조를 그리면 IUPAC 이름이 자동 생성됩니다.</span>
+            <span className="iupac-muted">{t.iupacEmptyPlaceholder}</span>
           )}
         </div>
 
@@ -460,7 +471,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
                       type="button"
                       className="cas-chip mono"
                       onClick={() => handleCopyCas(cas)}
-                      title="클릭하여 CAS 번호 복사"
+                      title={t.casCopyTitle}
                     >
                       {copiedCas === cas ? <Check size={10} /> : <Copy size={10} />}
                       {cas}
@@ -470,7 +481,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
                       target="_blank"
                       rel="noopener noreferrer"
                       className="cas-ext-link"
-                      title="CAS Common Chemistry에서 열기"
+                      title={t.casPubchemTitle}
                     >
                       <ExternalLink size={10} />
                     </a>
@@ -479,12 +490,12 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
               </div>
             ) : (
               <div className="cas-note">
-                등록된 CAS 번호가 없습니다.
+                {t.casNoMatch}
                 {casResult.pubchemUrl && (
                   <>
                     {' '}
                     <a href={casResult.pubchemUrl} target="_blank" rel="noopener noreferrer">
-                      PubChem 보기
+                      PubChem
                     </a>
                   </>
                 )}
@@ -498,25 +509,30 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
 };
 
 export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
+  lang,
   components,
   showChiralAsterisks,
   onToggleChiralAsterisks,
   onSelectComponent,
 }) => {
+  const t = I18N[lang];
   const isMulti = components.length > 1;
 
   return (
     <aside className="right-panel">
       {isMulti && (
         <div className="multi-mol-header">
-          <span>분자 특성 (Properties)</span>
-          <span className="multi-mol-count">총 {components.length}개 분자</span>
+          <span>{t.propsTitle}</span>
+          <span className="multi-mol-count">
+            {lang === 'ko' ? `총 ${components.length}개 분자` : `${components.length} Molecules`}
+          </span>
         </div>
       )}
 
       {components.length === 0 ? (
         <MoleculePropertyCard
-          title="분자 특성 (Properties)"
+          lang={lang}
+          title={t.propsTitle}
           properties={EMPTY_PROPS}
           isMulti={false}
           showChiralAsterisks={showChiralAsterisks}
@@ -525,8 +541,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
       ) : (
         components.map((entry) => (
           <MoleculePropertyCard
+            lang={lang}
             key={`mol_${entry.index}_${entry.atomIds[0] ?? 'empty'}`}
-            title={isMulti ? `분자 #${entry.index}` : '분자 특성 (Properties)'}
+            title={isMulti ? t.molCardTitle(entry.index) : t.propsTitle}
             properties={entry.properties}
             isMulti={isMulti}
             showChiralAsterisks={showChiralAsterisks}

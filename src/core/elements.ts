@@ -107,12 +107,13 @@ export function computeImplicitHydrogens(atom: Atom, bonds: Bond[]): number {
   if (!info.organicSubset) return 0;
 
   const bondOrderSum = getBondOrderSum(atom.id, bonds);
+  const rad = atom.radical ?? 0;
   const valences = getAdjustedValences(atom.element, atom.charge);
 
-  // Pick the smallest valid valence >= bondOrderSum
+  // Pick the smallest valid valence >= bondOrderSum + radical electrons
   for (const v of valences) {
-    if (bondOrderSum <= v) {
-      return v - bondOrderSum;
+    if (bondOrderSum + rad <= v) {
+      return v - bondOrderSum - rad;
     }
   }
   return 0;
@@ -124,14 +125,15 @@ export function checkAtomValence(
   superatomMaxExternalValence?: number
 ): { valid: boolean; bondOrderSum: number; maxValence: number } {
   const bondOrderSum = getBondOrderSum(atom.id, bonds);
+  const rad = atom.radical ?? 0;
   if (atom.superatom) {
     const maxValence = superatomMaxExternalValence ?? 1;
-    return { valid: bondOrderSum <= maxValence, bondOrderSum, maxValence };
+    return { valid: bondOrderSum + rad <= maxValence, bondOrderSum, maxValence };
   }
   const valences = getAdjustedValences(atom.element, atom.charge);
   const maxValence = Math.max(...valences, 0);
   return {
-    valid: bondOrderSum <= maxValence,
+    valid: bondOrderSum + rad <= maxValence,
     bondOrderSum,
     maxValence,
   };

@@ -127,6 +127,7 @@ export function getAtomRenderLabel(
   useCpkColors: boolean
 ): RenderAtomLabel {
   const degree = graph.bonds.reduce((acc, b) => acc + (b.from === atom.id || b.to === atom.id ? 1 : 0), 0);
+  const isCircledCharge = atom.charge !== 0 && atom.chargeStyle === 'circled';
 
   if (atom.superatom && FUNCTIONAL_GROUPS[atom.superatom]) {
     const def = FUNCTIONAL_GROUPS[atom.superatom];
@@ -134,22 +135,23 @@ export function getAtomRenderLabel(
     const extBondOrder = getBondOrderSum(atom.id, graph.bonds);
     const dyn = getDynamicSuperatomLabel(atom.superatom, extBondOrder, left);
     if (!dyn.visible) return HIDDEN_LABEL;
-    const color = useCpkColors ? getElementInfo(def.colorElement).cpkColor : '#0f172a';
-    const chargeText = formatCharge(atom.charge);
+    const color = atom.color ?? (useCpkColors ? getElementInfo(def.colorElement).cpkColor : '#0f172a');
+    const chargeText = isCircledCharge ? '' : formatCharge(atom.charge);
     const anchorEl = def.atoms[0]?.element ?? atom.element;
     return buildAlignedLabel(dyn.text, chargeText, color, anchorEl, left, degree === 0);
   }
 
   const impH = computeImplicitHydrogens(atom, graph.bonds);
-  const chargeText = formatCharge(atom.charge);
+  const chargeText = isCircledCharge ? '' : formatCharge(atom.charge);
 
-  // Standard skeletal rule: hide Carbon unless isolated, formally charged, or explicitly toggled via showLabel
-  if (atom.element === 'C' && degree > 0 && atom.charge === 0 && !atom.showLabel) {
+  // Standard skeletal rule: hide Carbon unless isolated, plain-charged, or explicitly toggled via showLabel
+  // (Circled charges ⊕/⊖ and radical dots • render cleanly right beside skeletal Carbon vertices!)
+  if (atom.element === 'C' && degree > 0 && (atom.charge === 0 || isCircledCharge) && !atom.showLabel) {
     return HIDDEN_LABEL;
   }
 
   const info = getElementInfo(atom.element);
-  const color = useCpkColors ? info.cpkColor : '#0f172a';
+  const color = atom.color ?? (useCpkColors ? info.cpkColor : '#0f172a');
   const hPart = impH > 0 ? `H${impH > 1 ? toSubscript(impH) : ''}` : '';
   const left =
     degree === 0
@@ -158,6 +160,68 @@ export function getAtomRenderLabel(
   const text = hPart && left ? `${hPart}${atom.element}` : `${atom.element}${hPart}`;
 
   return buildAlignedLabel(text, chargeText, color, atom.element, left, degree === 0);
+}
+
+export interface AtomSymbolDecoration {
+  circledCharge?: { x: number; y: number; text: string; color: string; r: number };
+  radicalDots: Array<{ x: number; y: number; color: string }>;
+}
+
+/**
+ * Compute publication-style positions for circled charge badges (⊕ / ⊖) and radical dots (•)
+ * shared consistently between live SketchCanvas and SVG/PNG exports.
+ */
+export function computeAtomSymbolDecorations(
+  atom: Atom,
+  lbl: RenderAtomLabel,
+  graph: MoleculeGraph,
+  useCpkColors: boolean
+): AtomSymbolDecoration {
+  const defaultColor = atom.color ?? (lbl.visible ? lbl.color : useCpkColors ? '#0f172a' : '#0f172a');
+  const openAng = computeOptimalSproutAngle(atom.id, graph);
+  const boxCx = atom.x + lbl.boxCenterOffsetX;
+
+  let circledCharge: AtomSymbolDecoration['circledCharge'];
+  if (atom.charge !== 0 && atom.chargeStyle === 'circled') {
+    const txt = formatCharge(atom.charge);
+    const r = txt.length > 1 ? 6.8 : 5.6;
+    const cx = lbl.visible
+      ? boxCx + lbl.width / 2 + 4.5
+      : atom.x + Math.cos(openAng) * 12.5;
+    const cy = lbl.visible
+      ? atom.y - lbl.height / 2 + 2
+      : atom.y + Math.sin(openAng) * 12.5;
+    circledCharge = { x: cx, y: cy, text: txt, color: defaultColor, r };
+  }
+
+  const radicalDots: Array<{ x: number; y: number; color: string }> = [];
+  const rad = atom.radical ?? 0;
+  if (rad > 0) {
+    let rx: number;
+    let ry: number;
+    if (lbl.visible) {
+      // Place cleanly above the label (or to upper-left if circled charge occupies upper-right)
+      if (circledCharge) {
+        rx = boxCx;
+        ry = atom.y - lbl.height / 2 - 4;
+      } else {
+        rx = boxCx + lbl.width / 2 + 3;
+        ry = atom.y - 6.5;
+      }
+    } else {
+      const shiftAng = circledCharge ? openAng + 0.55 : openAng;
+      rx = atom.x + Math.cos(shiftAng) * 10.5;
+      ry = atom.y + Math.sin(shiftAng) * 10.5;
+    }
+    if (rad === 1) {
+      radicalDots.push({ x: rx, y: ry, color: defaultColor });
+    } else {
+      radicalDots.push({ x: rx - 3.2, y: ry, color: defaultColor });
+      radicalDots.push({ x: rx + 3.2, y: ry, color: defaultColor });
+    }
+  }
+
+  return { circledCharge, radicalDots };
 }
 
 /**
@@ -498,12 +562,13 @@ export function exportToSvgString(
     const l1 = labels.get(a1.id)!;
     const l2 = labels.get(a2.id)!;
     const prim = computeBondPrimitives(b, a1, a2, l1, l2, ringCentroids, graph);
+    const bondStroke = b.color ?? '#0f172a';
     if (prim.wedgePolygon) {
-      bondParts.push(`<polygon points="${prim.wedgePolygon}" fill="#0f172a" />`);
+      bondParts.push(`<polygon points="${prim.wedgePolygon}" fill="${bondStroke}" />`);
     }
     for (const ln of prim.lines) {
       bondParts.push(
-        `<line x1="${ln.x1.toFixed(2)}" y1="${ln.y1.toFixed(2)}" x2="${ln.x2.toFixed(2)}" y2="${ln.y2.toFixed(2)}" stroke="#0f172a" stroke-width="${ln.strokeWidth ?? 1.9}" stroke-linecap="round" />`
+        `<line x1="${ln.x1.toFixed(2)}" y1="${ln.y1.toFixed(2)}" x2="${ln.x2.toFixed(2)}" y2="${ln.y2.toFixed(2)}" stroke="${bondStroke}" stroke-width="${ln.strokeWidth ?? 1.9}" stroke-linecap="round" />`
       );
     }
   }
@@ -511,15 +576,37 @@ export function exportToSvgString(
   const atomParts: string[] = [];
   for (const a of graph.atoms) {
     const lbl = labels.get(a.id)!;
-    if (!lbl.visible) continue;
-    const rectX = a.x + lbl.boxCenterOffsetX - lbl.width / 2;
-    const textX = a.x + lbl.textOffsetX;
-    atomParts.push(
-      `<rect x="${rectX.toFixed(2)}" y="${(a.y - lbl.height / 2).toFixed(2)}" width="${lbl.width.toFixed(2)}" height="${lbl.height.toFixed(2)}" rx="6" fill="${transparent ? 'none' : '#ffffff'}" />`,
-      `<text x="${textX.toFixed(2)}" y="${(a.y + 5).toFixed(2)}" text-anchor="${lbl.textAnchor}" font-family="Inter, Arial, Helvetica, sans-serif" font-size="14" font-weight="600" fill="${lbl.color}">${escapeXml(lbl.text)}${
-        lbl.chargeText ? `<tspan dy="-6" font-size="10">${escapeXml(lbl.chargeText)}</tspan>` : ''
-      }</text>`
-    );
+    if (lbl.visible) {
+      const rectX = a.x + lbl.boxCenterOffsetX - lbl.width / 2;
+      const textX = a.x + lbl.textOffsetX;
+      atomParts.push(
+        `<rect x="${rectX.toFixed(2)}" y="${(a.y - lbl.height / 2).toFixed(2)}" width="${lbl.width.toFixed(2)}" height="${lbl.height.toFixed(2)}" rx="6" fill="${transparent ? 'none' : '#ffffff'}" />`,
+        `<text x="${textX.toFixed(2)}" y="${(a.y + 5).toFixed(2)}" text-anchor="${lbl.textAnchor}" font-family="Inter, Arial, Helvetica, sans-serif" font-size="14" font-weight="600" fill="${lbl.color}">${escapeXml(lbl.text)}${
+          lbl.chargeText ? `<tspan dy="-6" font-size="10">${escapeXml(lbl.chargeText)}</tspan>` : ''
+        }</text>`
+      );
+    }
+    const deco = computeAtomSymbolDecorations(a, lbl, graph, useCpkColors);
+    if (deco.circledCharge) {
+      const cc = deco.circledCharge;
+      atomParts.push(
+        `<circle cx="${cc.x.toFixed(2)}" cy="${cc.y.toFixed(2)}" r="${cc.r.toFixed(1)}" fill="${transparent ? '#ffffff' : '#ffffff'}" stroke="${cc.color}" stroke-width="1.2" />`,
+        `<text x="${cc.x.toFixed(2)}" y="${(cc.y + 3.2).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="${cc.text.length > 1 ? '8.2' : '9.5'}" font-weight="700" fill="${cc.color}">${escapeXml(cc.text)}</text>`
+      );
+    }
+    for (const dot of deco.radicalDots) {
+      atomParts.push(
+        `<circle cx="${dot.x.toFixed(2)}" cy="${dot.y.toFixed(2)}" r="2.3" fill="${dot.color}" stroke="#ffffff" stroke-width="1" />`
+      );
+    }
+  }
+
+  const asteriskIds = new Set<string>();
+  if (stereoLabels && showChiralAsterisks) {
+    for (const aid of stereoLabels.chiralAtomIds) asteriskIds.add(aid);
+  }
+  for (const a of graph.atoms) {
+    if (a.chiralMark) asteriskIds.add(a.id);
   }
 
   const stereoParts: string[] = [];
@@ -528,7 +615,7 @@ export function exportToSvgString(
       const a = atomMap.get(aid);
       if (!a) continue;
       const openAng = computeOptimalSproutAngle(aid, graph);
-      const hasAsterisk = showChiralAsterisks && stereoLabels.chiralAtomIds.includes(aid);
+      const hasAsterisk = asteriskIds.has(aid);
       const distR = hasAsterisk ? 24 : 16;
       const sx = a.x + Math.cos(openAng) * distR;
       const sy = a.y + Math.sin(openAng) * distR + 3.5;
@@ -549,31 +636,31 @@ export function exportToSvgString(
       );
     }
   }
-  if (stereoLabels && showChiralAsterisks) {
-    for (const aid of stereoLabels.chiralAtomIds) {
-      const a = atomMap.get(aid);
-      if (!a) continue;
-      const openAng = computeOptimalSproutAngle(aid, graph);
-      const sx = a.x + Math.cos(openAng) * 12.5;
-      const sy = a.y + Math.sin(openAng) * 12.5 + 5.5;
-      stereoParts.push(
-        `<text x="${sx.toFixed(2)}" y="${sy.toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="800" fill="#e11d48" stroke="#ffffff" stroke-width="3" paint-order="stroke">*</text>`
-      );
-    }
+  for (const aid of asteriskIds) {
+    const a = atomMap.get(aid);
+    if (!a) continue;
+    const openAng = computeOptimalSproutAngle(aid, graph);
+    const sx = a.x + Math.cos(openAng) * 12.5;
+    const sy = a.y + Math.sin(openAng) * 12.5 + 5.5;
+    stereoParts.push(
+      `<text x="${sx.toFixed(2)}" y="${sy.toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="800" fill="${a.color ?? '#e11d48'}" stroke="#ffffff" stroke-width="3" paint-order="stroke">*</text>`
+    );
   }
 
   const annParts: string[] = [];
   for (const ann of annotations) {
     if (ann.type === 'plus') {
+      const c = ann.color ?? '#0f172a';
       annParts.push(
-        `<line x1="${(ann.x - 8).toFixed(2)}" y1="${ann.y.toFixed(2)}" x2="${(ann.x + 8).toFixed(2)}" y2="${ann.y.toFixed(2)}" stroke="#0f172a" stroke-width="2" stroke-linecap="round" />`,
-        `<line x1="${ann.x.toFixed(2)}" y1="${(ann.y - 8).toFixed(2)}" x2="${ann.x.toFixed(2)}" y2="${(ann.y + 8).toFixed(2)}" stroke="#0f172a" stroke-width="2" stroke-linecap="round" />`
+        `<line x1="${(ann.x - 8).toFixed(2)}" y1="${ann.y.toFixed(2)}" x2="${(ann.x + 8).toFixed(2)}" y2="${ann.y.toFixed(2)}" stroke="${c}" stroke-width="2" stroke-linecap="round" />`,
+        `<line x1="${ann.x.toFixed(2)}" y1="${(ann.y - 8).toFixed(2)}" x2="${ann.x.toFixed(2)}" y2="${(ann.y + 8).toFixed(2)}" stroke="${c}" stroke-width="2" stroke-linecap="round" />`
       );
     } else if (ann.type === 'text') {
       annParts.push(
-        `<text x="${ann.x.toFixed(2)}" y="${(ann.y + 5).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#1e293b">${escapeXml(ann.text)}</text>`
+        `<text x="${ann.x.toFixed(2)}" y="${(ann.y + 5).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="600" fill="${ann.color ?? '#1e293b'}">${escapeXml(ann.text)}</text>`
       );
     } else if (ann.type === 'arrow') {
+      const c = ann.color ?? '#0f172a';
       const dx = ann.x2 - ann.x1;
       const dy = ann.y2 - ann.y1;
       const len = Math.hypot(dx, dy) || 1;
@@ -589,8 +676,8 @@ export function exportToSvgString(
       const p2 = `${(baseX + nx * 4.5).toFixed(2)},${(baseY + ny * 4.5).toFixed(2)}`;
       const p3 = `${(baseX - nx * 4.5).toFixed(2)},${(baseY - ny * 4.5).toFixed(2)}`;
       annParts.push(
-        `<line x1="${ann.x1.toFixed(2)}" y1="${ann.y1.toFixed(2)}" x2="${(tipX - ux * 6).toFixed(2)}" y2="${(tipY - uy * 6).toFixed(2)}" stroke="#0f172a" stroke-width="2" stroke-linecap="round" />`,
-        `<polygon points="${p1} ${p2} ${p3}" fill="#0f172a" />`
+        `<line x1="${ann.x1.toFixed(2)}" y1="${ann.y1.toFixed(2)}" x2="${(tipX - ux * 6).toFixed(2)}" y2="${(tipY - uy * 6).toFixed(2)}" stroke="${c}" stroke-width="2" stroke-linecap="round" />`,
+        `<polygon points="${p1} ${p2} ${p3}" fill="${c}" />`
       );
       const midX = (ann.x1 + ann.x2) / 2;
       const midY = (ann.y1 + ann.y2) / 2;

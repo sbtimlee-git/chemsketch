@@ -2,12 +2,24 @@ export type BondOrder = 1 | 2 | 3;
 
 export type BondStereo = 'none' | 'wedge' | 'dash';
 
+export type Language = 'ko' | 'en';
+
+export type ChargeStyle = 'plain' | 'circled';
+
 export interface Atom {
   id: string;
   element: string;
   x: number;
   y: number;
   charge: number;
+  /** Render formal charge as plain superscript (+/−) or circled badge (⊕/⊖) */
+  chargeStyle?: ChargeStyle;
+  /** Number of unpaired radical electrons (0 = none, 1 = monoradical •, 2 = diradical ••) */
+  radical?: 0 | 1 | 2;
+  /** Manual chiral center asterisk (*) placed via the Symbols tool */
+  chiralMark?: boolean;
+  /** Custom user-assigned color overriding CPK/default color */
+  color?: string;
   /** Optional functional group abbreviation key (e.g. 'COOH', 'NO2', 'Ph', 'Boc') */
   superatom?: string;
   /** Force showing explicit label on skeletal Carbon atoms (e.g. CH3, CH2, CH, C) */
@@ -20,6 +32,8 @@ export interface Bond {
   to: string;
   order: BondOrder;
   stereo: BondStereo;
+  /** Custom user-assigned color overriding default bond stroke */
+  color?: string;
 }
 
 export interface ReactionArrowAnnotation {
@@ -31,6 +45,7 @@ export interface ReactionArrowAnnotation {
   y2: number;
   labelAbove?: string;
   labelBelow?: string;
+  color?: string;
 }
 
 export interface PlusAnnotation {
@@ -38,6 +53,7 @@ export interface PlusAnnotation {
   type: 'plus';
   x: number;
   y: number;
+  color?: string;
 }
 
 export interface TextAnnotation {
@@ -46,6 +62,7 @@ export interface TextAnnotation {
   x: number;
   y: number;
   text: string;
+  color?: string;
 }
 
 export type CanvasAnnotation = ReactionArrowAnnotation | PlusAnnotation | TextAnnotation;
@@ -97,6 +114,10 @@ export type ToolType =
   | 'ring'
   | 'charge-plus'
   | 'charge-minus'
+  | 'charge-circle-plus'
+  | 'charge-circle-minus'
+  | 'radical'
+  | 'chiral-mark'
   | 'arrow'
   | 'plus'
   | 'text';

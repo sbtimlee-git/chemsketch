@@ -111,6 +111,17 @@ export function findNearestBond(
   return best;
 }
 
+export function estimateAnnotationTextWidth(text: string): number {
+  let w = 0;
+  for (const ch of text) {
+    // Wide CJK / Hangul characters render ~13.5px at 13.5px font size
+    if (ch.charCodeAt(0) > 0x2e7f) w += 13.5;
+    else if (ch >= 'A' && ch <= 'Z') w += 9.2;
+    else w += 8.0;
+  }
+  return Math.max(32, w + 14);
+}
+
 export function findNearestAnnotation(
   p: Point,
   annotations: CanvasAnnotation[] | undefined
@@ -121,8 +132,8 @@ export function findNearestAnnotation(
     if (ann.type === 'plus') {
       if (dist(p, { x: ann.x, y: ann.y }) <= 16) return ann;
     } else if (ann.type === 'text') {
-      const estW = Math.max(32, ann.text.length * 8.5 + 12);
-      if (Math.abs(p.x - ann.x) <= estW / 2 + 6 && Math.abs(p.y - ann.y) <= 16) return ann;
+      const estW = estimateAnnotationTextWidth(ann.text);
+      if (Math.abs(p.x - ann.x) <= estW / 2 + 8 && Math.abs(p.y - ann.y) <= 18) return ann;
     } else if (ann.type === 'arrow') {
       const d = distanceToSegment(p, { x: ann.x1, y: ann.y1 }, { x: ann.x2, y: ann.y2 });
       if (d <= 14) return ann;
