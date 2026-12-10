@@ -12,6 +12,8 @@ import { MoleculeProperties } from '../core/types';
 
 interface PropertiesPanelProps {
   components: MoleculeComponentEntry[];
+  showChiralAsterisks: boolean;
+  onToggleChiralAsterisks: () => void;
   onSelectComponent?: (atomIds: string[], bondIds: string[]) => void;
 }
 
@@ -29,13 +31,15 @@ const EMPTY_PROPS: MoleculeProperties = {
   ringCount: 0,
   smiles: '',
   valenceWarnings: [],
-  stereo: { atomStereo: {}, bondStereo: {} },
+  stereo: { atomStereo: {}, bondStereo: {}, chiralAtomIds: [] },
 };
 
 interface MoleculePropertyCardProps {
   title: string;
   properties: MoleculeProperties;
   isMulti: boolean;
+  showChiralAsterisks: boolean;
+  onToggleChiralAsterisks: () => void;
   onFocusClick?: () => void;
 }
 
@@ -43,6 +47,8 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
   title,
   properties,
   isMulti,
+  showChiralAsterisks,
+  onToggleChiralAsterisks,
   onFocusClick,
 }) => {
   const [copiedSmiles, setCopiedSmiles] = useState(false);
@@ -181,6 +187,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
   };
 
   const chiralCount = Object.keys(properties.stereo.atomStereo).length;
+  const chiralCenterCount = properties.stereo.chiralAtomIds.length;
   const ezCount = Object.keys(properties.stereo.bondStereo).length;
 
   const updateRo5CursorPos = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -309,6 +316,26 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
           </div>
         </div>
       </div>
+
+      {chiralCenterCount > 0 && (
+        <div className="chiral-center-bar">
+          <div className="chiral-center-info">
+            <span className="chiral-star-dot">*</span>
+            <span>
+              Chiral Center <strong>{chiralCenterCount}개</strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            className={`chiral-toggle-btn ${showChiralAsterisks ? 'active' : ''}`}
+            onClick={onToggleChiralAsterisks}
+            aria-pressed={showChiralAsterisks}
+            title="캔버스의 모든 Chiral Center 옆에 별표(*) 표시 토글"
+          >
+            {showChiralAsterisks ? '* 표시 중' : '* 표시'}
+          </button>
+        </div>
+      )}
 
       <div className="stats-grid">
         <div className="stat-cell">
@@ -472,6 +499,8 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
 
 export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   components,
+  showChiralAsterisks,
+  onToggleChiralAsterisks,
   onSelectComponent,
 }) => {
   const isMulti = components.length > 1;
@@ -490,6 +519,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           title="분자 특성 (Properties)"
           properties={EMPTY_PROPS}
           isMulti={false}
+          showChiralAsterisks={showChiralAsterisks}
+          onToggleChiralAsterisks={onToggleChiralAsterisks}
         />
       ) : (
         components.map((entry) => (
@@ -498,6 +529,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             title={isMulti ? `분자 #${entry.index}` : '분자 특성 (Properties)'}
             properties={entry.properties}
             isMulti={isMulti}
+            showChiralAsterisks={showChiralAsterisks}
+            onToggleChiralAsterisks={onToggleChiralAsterisks}
             onFocusClick={
               onSelectComponent
                 ? () => onSelectComponent(entry.atomIds, entry.bondIds)

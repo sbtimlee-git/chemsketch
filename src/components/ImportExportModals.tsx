@@ -364,6 +364,8 @@ interface ExportModalProps {
   payload: ExportPayload;
   useCpkColors: boolean;
   stereoLabels?: StereoLabels;
+  showStereoLabels?: boolean;
+  showChiralAsterisks?: boolean;
   isEmbedded: boolean;
   onSendToHost?: () => void;
   onClose: () => void;
@@ -385,6 +387,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   payload,
   useCpkColors,
   stereoLabels,
+  showStereoLabels = true,
+  showChiralAsterisks = false,
   isEmbedded,
   onSendToHost,
   onClose,
@@ -426,6 +430,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       useCpkColors,
       transparent: transparentPng,
       stereoLabels,
+      showStereoLabels,
+      showChiralAsterisks,
     });
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     downloadBlob(blob, `${safeBaseName}.svg`);
@@ -437,6 +443,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       transparent: transparentPng,
       scale: 3,
       stereoLabels,
+      showStereoLabels,
+      showChiralAsterisks,
     });
     downloadBlob(blob, `${safeBaseName}.png`);
   };

@@ -490,14 +490,40 @@ export function cleanSelected2DLayout(
 }
 
 /**
- * Compute IUPAC Cahn-Ingold-Prelog (CIP) stereochemical labels:
- * - Chiral centers: (R) / (S)
+ * Clean every disconnected molecule on the canvas independently in place around its own centroid,
+ * rather than repacking all molecules together as a single combined layout.
+ */
+export function cleanAllMoleculesIndividually(
+  graph: MoleculeGraph,
+  fallbackCenter: { x: number; y: number } = { x: 420, y: 280 }
+): MoleculeGraph {
+  if (graph.atoms.length === 0) return graph;
+  const components = splitConnectedMolecules(graph);
+  if (components.length <= 1) {
+    const cx = graph.atoms.reduce((s, a) => s + a.x, 0) / graph.atoms.length;
+    const cy = graph.atoms.reduce((s, a) => s + a.y, 0) / graph.atoms.length;
+    return clean2DLayout(graph, Number.isFinite(cx) ? { x: cx, y: cy } : fallbackCenter);
+  }
+  let current = graph;
+  for (const comp of components) {
+    if (comp.atoms.length < 2 || comp.bonds.length === 0) continue;
+    const compAtomIds = new Set(comp.atoms.map((a) => a.id));
+    current = cleanSelected2DLayout(current, compAtomIds, fallbackCenter);
+  }
+  return current;
+}
+
+/**
+ * Compute IUPAC Cahn-Ingold-Prelog (CIP) stereochemical labels and all chiral centers:
+ * - Chiral centers (including flat/unassigned): chiralAtomIds
+ * - Assigned chiral configurations: (R) / (S)
  * - Stereogenic double bonds: (E) / (Z)
  */
 export function computeStereoLabels(graph: MoleculeGraph, prebuiltOclMol?: OCL.Molecule): StereoLabels {
   const atomStereo: Record<string, 'R' | 'S'> = {};
   const bondStereo: Record<string, 'E' | 'Z'> = {};
-  if (graph.atoms.length === 0) return { atomStereo, bondStereo };
+  const chiralAtomIds: string[] = [];
+  if (graph.atoms.length === 0) return { atomStereo, bondStereo, chiralAtomIds };
 
   try {
     const expanded = expandSuperatoms(graph);
@@ -517,6 +543,9 @@ export function computeStereoLabels(graph: MoleculeGraph, prebuiltOclMol?: OCL.M
       } else if (parity === OCL.Molecule.cAtomCIPParitySorP) {
         atomStereo[aid] = 'S';
       }
+      if (oclMol.isAtomStereoCenter(i) || atomStereo[aid]) {
+        chiralAtomIds.push(aid);
+      }
     }
 
     const bondCount = Math.min(expanded.bonds.length, oclMol.getAllBonds());
@@ -534,7 +563,7 @@ export function computeStereoLabels(graph: MoleculeGraph, prebuiltOclMol?: OCL.M
     // Gracefully skip stereo labels on incomplete/invalid fragments
   }
 
-  return { atomStereo, bondStereo };
+  return { atomStereo, bondStereo, chiralAtomIds };
 }
 
 export interface LipinskiRuleItem {
@@ -607,7 +636,7 @@ export function computeFullProperties(graph: MoleculeGraph): MoleculeProperties 
     return {
       ...basic,
       smiles: '',
-      stereo: { atomStereo: {}, bondStereo: {} },
+      stereo: { atomStereo: {}, bondStereo: {}, chiralAtomIds: [] },
     };
   }
 
@@ -618,7 +647,7 @@ export function computeFullProperties(graph: MoleculeGraph): MoleculeProperties 
   let hba: number | undefined;
   let rotatableBonds: number | undefined;
   let lipinskiViolations: number | undefined;
-  let stereo: StereoLabels = { atomStereo: {}, bondStereo: {} };
+  let stereo: StereoLabels = { atomStereo: {}, bondStereo: {}, chiralAtomIds: [] };
 
   try {
     const molfile = toMolfile(graph);

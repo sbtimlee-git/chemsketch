@@ -72,6 +72,7 @@ interface SketchCanvasProps {
   selectedRing: RingTemplateId;
   useCpkColors: boolean;
   showStereoLabels: boolean;
+  showChiralAsterisks: boolean;
   stereoLabels: StereoLabels;
   valenceWarnings: ValenceWarning[];
   viewport: ViewportState;
@@ -220,6 +221,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   selectedRing,
   useCpkColors,
   showStereoLabels,
+  showChiralAsterisks,
   stereoLabels,
   valenceWarnings,
   viewport,
@@ -1557,15 +1559,18 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             );
           })}
 
-          {/* 3. Render IUPAC CIP Stereo Badges: (R)/(S) and (E)/(Z) */}
+          {/* 3. Render IUPAC CIP Stereo Badges: (R)/(S), (E)/(Z), and Chiral Center Asterisks (*) */}
           {showStereoLabels && (
             <g style={{ pointerEvents: 'none', userSelect: 'none' }}>
               {Object.entries(stereoLabels.atomStereo).map(([aid, tag]) => {
                 const a = atomMap.get(aid);
                 if (!a) return null;
                 const openAng = computeOptimalSproutAngle(aid, displayGraph);
-                const sx = a.x + Math.cos(openAng) * 16;
-                const sy = a.y + Math.sin(openAng) * 16 + 3.5;
+                const hasAsterisk =
+                  showChiralAsterisks && stereoLabels.chiralAtomIds.includes(aid);
+                const distR = hasAsterisk ? 25 : 16;
+                const sx = a.x + Math.cos(openAng) * distR;
+                const sy = a.y + Math.sin(openAng) * distR + 3.5;
                 return (
                   <text
                     key={`rs_${aid}`}
@@ -1607,6 +1612,36 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                     paintOrder="stroke"
                   >
                     ({tag})
+                  </text>
+                );
+              })}
+            </g>
+          )}
+
+          {showChiralAsterisks && stereoLabels.chiralAtomIds.length > 0 && (
+            <g style={{ pointerEvents: 'none', userSelect: 'none' }}>
+              {stereoLabels.chiralAtomIds.map((aid) => {
+                const a = atomMap.get(aid);
+                if (!a) return null;
+                const openAng = computeOptimalSproutAngle(aid, displayGraph);
+                const sx = a.x + Math.cos(openAng) * 12.5;
+                const sy = a.y + Math.sin(openAng) * 12.5 + 5.5;
+                return (
+                  <text
+                    key={`chiral_star_${aid}`}
+                    data-chiral-asterisk={aid}
+                    x={sx}
+                    y={sy}
+                    textAnchor="middle"
+                    fontFamily="Inter, system-ui, sans-serif"
+                    fontSize="16"
+                    fontWeight="800"
+                    fill="#e11d48"
+                    stroke="#ffffff"
+                    strokeWidth={3}
+                    paintOrder="stroke"
+                  >
+                    *
                   </text>
                 );
               })}

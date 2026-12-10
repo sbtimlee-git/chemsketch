@@ -1587,5 +1587,61 @@ body,
   color: var(--text-main);
 }
 
+/* Chiral Center Count & Asterisk Toggle Bar */
+.chiral-center-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  font-size: 11.5px;
+  color: #881337;
+}
 
+.chiral-center-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
 
+.chiral-star-dot {
+  color: #e11d48;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+  transform: translateY(1px);
+}
+
+.chiral-toggle-btn {
+  flex-shrink: 0;
+  border: 1px solid #fda4af;
+  background: #ffffff;
+  color: #be123c;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.chiral-toggle-btn:hover {
+  background: #ffe4e6;
+  border-color: #fb7185;
+}
+
+.chiral-toggle-btn.active {
+  background: #e11d48;
+  border-color: #e11d48;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(225, 29, 72, 0.28);
+}
+
+.chiral-toggle-btn.active:hover {
+  background: #be123c;
+  border-color: #be123c;
+}

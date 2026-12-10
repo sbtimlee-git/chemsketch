@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   clean2DLayout,
+  cleanAllMoleculesIndividually,
   cleanSelected2DLayout,
   computeFullProperties,
   computeMultiMoleculeProperties,
@@ -890,5 +891,153 @@ describe('ChemSketch Core Chemistry Engine', () => {
     const quinR1Cy = quinOnChain.vertices.slice(0, 6).reduce((s, v) => s + v.y, 0) / 6;
     expect(quinR1Cx).toBeCloseTo(140, 4);
     expect(quinR1Cy).toBeLessThan(200);
+  });
+
+  it('detects chiral centers (both flat and wedge/dash assigned) and renders asterisk (*) in SVG export when enabled', () => {
+    const flatIbuprofen = smilesToGraph('CC(C)Cc1ccc(C(C)C(=O)O)cc1', 'Ibuprofen');
+    const flatProps = computeFullProperties(flatIbuprofen);
+    expect(flatProps.stereo.chiralAtomIds).toHaveLength(1);
+    expect(Object.keys(flatProps.stereo.atomStereo)).toHaveLength(0);
+
+    const sIbuprofen = smilesToGraph('CC(C)Cc1ccc([C@H](C)C(=O)O)cc1', '(S)-Ibuprofen');
+    const sProps = computeFullProperties(sIbuprofen);
+    expect(sProps.stereo.chiralAtomIds).toHaveLength(1);
+    expect(Object.values(sProps.stereo.atomStereo)).toContain('S');
+
+    const tartaric = smilesToGraph('O=C(O)C(O)C(O)C(=O)O', 'Tartaric Acid');
+    expect(computeFullProperties(tartaric).stereo.chiralAtomIds).toHaveLength(2);
+
+    const aspirin = smilesToGraph('CC(=O)Oc1ccccc1C(=O)O', 'Aspirin');
+    expect(computeFullProperties(aspirin).stereo.chiralAtomIds).toHaveLength(0);
+
+    const svgOff = exportToSvgString(flatIbuprofen, {
+      stereoLabels: flatProps.stereo,
+      showChiralAsterisks: false,
+    });
+    expect(svgOff).not.toContain('>*</text>');
+
+    const svgOn = exportToSvgString(flatIbuprofen, {
+      stereoLabels: flatProps.stereo,
+      showChiralAsterisks: true,
+    });
+    expect(svgOn).toContain('>*</text>');
+  });
+
+  it('renders symmetric miter-joined double bonds at chain bends while keeping in-chain alkenes continuous', () => {
+    // 1. Carbonyl C=O perpendicular to a 120° bend: cLeft(100,223) - cMid(140,200) - oRight(180,223) with cMid=oTop(140,154)
+    const carbonyl: MoleculeGraph = {
+      atoms: [
+        { id: 'cLeft', element: 'C', x: 100, y: 223, charge: 0 },
+        { id: 'cMid', element: 'C', x: 140, y: 200, charge: 0 },
+        { id: 'oRight', element: 'O', x: 180, y: 223, charge: 0 },
+        { id: 'oTop', element: 'O', x: 140, y: 154, charge: 0 },
+      ],
+      bonds: [
+        { id: 'b1', from: 'cLeft', to: 'cMid', order: 1, stereo: 'none' },
+        { id: 'b2', from: 'cMid', to: 'oRight', order: 1, stereo: 'none' },
+        { id: 'bCO', from: 'cMid', to: 'oTop', order: 2, stereo: 'none' },
+      ],
+    };
+
+    const coPrims = computeBondPrimitives(
+      carbonyl.bonds[2],
+      carbonyl.atoms[1],
+      carbonyl.atoms[3],
+      getAtomRenderLabel(carbonyl.atoms[1], carbonyl, true),
+      getAtomRenderLabel(carbonyl.atoms[3], carbonyl, true),
+      new Map(),
+      carbonyl
+    );
+    expect(coPrims.lines).toHaveLength(2);
+    const [l0, l1] = coPrims.lines;
+    // Strictly symmetric around vertex x=140: one line at 140 - 2.6, the other at 140 + 2.6
+    expect((l0.x1 + l1.x1) / 2).toBeCloseTo(140, 4);
+    expect((l0.x2 + l1.x2) / 2).toBeCloseTo(140, 4);
+    expect(Math.abs(l0.x1 - l1.x1)).toBeCloseTo(5.2, 2);
+    // Both parallel lines miter cleanly DOWN to touch the 120° single bonds (y1 > 200, symmetric)
+    expect(l0.y1).toBeCloseTo(l1.y1, 4);
+    expect(l0.y1).toBeGreaterThan(200.5);
+
+    // 2. In-chain propene: c0(100,223) - c1(140,200) = c2(180,223) -> line 0 stays on the main bond axis (continuous)
+    const propene: MoleculeGraph = {
+      atoms: [
+        { id: 'c0', element: 'C', x: 100, y: 223, charge: 0 },
+        { id: 'c1', element: 'C', x: 140, y: 200, charge: 0 },
+        { id: 'c2', element: 'C', x: 180, y: 223, charge: 0 },
+      ],
+      bonds: [
+        { id: 'b1', from: 'c0', to: 'c1', order: 1, stereo: 'none' },
+        { id: 'b2', from: 'c1', to: 'c2', order: 2, stereo: 'none' },
+      ],
+    };
+    const alkenePrims = computeBondPrimitives(
+      propene.bonds[1],
+      propene.atoms[1],
+      propene.atoms[2],
+      getAtomRenderLabel(propene.atoms[1], propene, true),
+      getAtomRenderLabel(propene.atoms[2], propene, true),
+      new Map(),
+      propene
+    );
+    expect(alkenePrims.lines).toHaveLength(2);
+    expect(alkenePrims.lines[0].x1).toBeCloseTo(140, 4);
+    expect(alkenePrims.lines[0].y1).toBeCloseTo(200, 4);
+  });
+
+  it('cleans each disconnected molecule independently in place around its own centroid when nothing is selected', () => {
+    // Two disconnected distorted molecules placed far apart: left triangle (~x=130) & right square (~x=540)
+    const twoDistorted: MoleculeGraph = {
+      atoms: [
+        { id: 'a0', element: 'C', x: 100, y: 200, charge: 0 },
+        { id: 'a1', element: 'C', x: 185, y: 208, charge: 0 },
+        { id: 'a2', element: 'C', x: 125, y: 268, charge: 0 },
+        { id: 'b0', element: 'C', x: 500, y: 310, charge: 0 },
+        { id: 'b1', element: 'C', x: 590, y: 315, charge: 0 },
+        { id: 'b2', element: 'C', x: 580, y: 390, charge: 0 },
+        { id: 'b3', element: 'C', x: 505, y: 375, charge: 0 },
+      ],
+      bonds: [
+        { id: 'ab1', from: 'a0', to: 'a1', order: 1, stereo: 'none' },
+        { id: 'ab2', from: 'a1', to: 'a2', order: 1, stereo: 'none' },
+        { id: 'ab3', from: 'a2', to: 'a0', order: 1, stereo: 'none' },
+        { id: 'bb1', from: 'b0', to: 'b1', order: 1, stereo: 'none' },
+        { id: 'bb2', from: 'b1', to: 'b2', order: 1, stereo: 'none' },
+        { id: 'bb3', from: 'b2', to: 'b3', order: 1, stereo: 'none' },
+        { id: 'bb4', from: 'b3', to: 'b0', order: 1, stereo: 'none' },
+      ],
+    };
+
+    const leftBeforeCx = (100 + 185 + 125) / 3;
+    const leftBeforeCy = (200 + 208 + 268) / 3;
+    const rightBeforeCx = (500 + 590 + 580 + 505) / 4;
+    const rightBeforeCy = (310 + 315 + 390 + 375) / 4;
+
+    const cleaned = cleanAllMoleculesIndividually(twoDistorted);
+
+    // Each molecule stays centered on its OWN original centroid (not repacked together!)
+    const leftAfter = cleaned.atoms.filter((a) => a.id.startsWith('a'));
+    const rightAfter = cleaned.atoms.filter((a) => a.id.startsWith('b'));
+    const leftAfterCx = leftAfter.reduce((s, a) => s + a.x, 0) / leftAfter.length;
+    const leftAfterCy = leftAfter.reduce((s, a) => s + a.y, 0) / leftAfter.length;
+    const rightAfterCx = rightAfter.reduce((s, a) => s + a.x, 0) / rightAfter.length;
+    const rightAfterCy = rightAfter.reduce((s, a) => s + a.y, 0) / rightAfter.length;
+
+    expect(leftAfterCx).toBeCloseTo(leftBeforeCx, 2);
+    expect(leftAfterCy).toBeCloseTo(leftBeforeCy, 2);
+    expect(rightAfterCx).toBeCloseTo(rightBeforeCx, 2);
+    expect(rightAfterCy).toBeCloseTo(rightBeforeCy, 2);
+
+    // And each molecule's own bond lengths are now regularized (~equal within each ring)
+    const [la0, la1, la2] = leftAfter;
+    const ld01 = Math.hypot(la1.x - la0.x, la1.y - la0.y);
+    const ld12 = Math.hypot(la2.x - la1.x, la2.y - la1.y);
+    expect(ld01).toBeCloseTo(ld12, 1);
+
+    const [rb0, rb1, rb2, rb3] = rightAfter;
+    const rd01 = Math.hypot(rb1.x - rb0.x, rb1.y - rb0.y);
+    const rd12 = Math.hypot(rb2.x - rb1.x, rb2.y - rb1.y);
+    const rd23 = Math.hypot(rb3.x - rb2.x, rb3.y - rb2.y);
+    expect(rd01).toBeCloseTo(rd12, 1);
+    expect(rd12).toBeCloseTo(rd23, 1);
   });
 });

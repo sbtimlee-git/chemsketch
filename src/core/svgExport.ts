@@ -273,7 +273,11 @@ export function computeBondPrimitives(
       };
     }
 
-    // Acyclic double bond: continuous main line connecting directly to vertices + side-offset parallel line
+    // Acyclic double bond:
+    // - If an endpoint sits at a chain bend with neighbors on BOTH sides (e.g. C=O carbonyl, ketone,
+    //   ester, carboxylic acid, exocyclic C=C), draw TWO SYMMETRIC parallel lines centered on the vertex
+    //   and miter-join each line cleanly into its adjacent single bond so neither line floats!
+    // - Otherwise (in-chain alkene like C-C=C or C-C=C-C), draw a continuous main line + inner parallel line.
     let dotSum = 0;
     const nbs1: Atom[] = [];
     const nbs2: Atom[] = [];
@@ -299,8 +303,70 @@ export function computeBondPrimitives(
       }
     }
 
-    // Place secondary bond inside the 120° bend (same side as adjacent neighbors);
-    // fall back to consistent upward/left side when symmetric or isolated.
+    const hasPos1 = nbs1.some((nb) => (nb.x - a1.x) * nx + (nb.y - a1.y) * ny > 1.5);
+    const hasNeg1 = nbs1.some((nb) => (nb.x - a1.x) * nx + (nb.y - a1.y) * ny < -1.5);
+    const hasPos2 = nbs2.some((nb) => (nb.x - a2.x) * nx + (nb.y - a2.y) * ny > 1.5);
+    const hasNeg2 = nbs2.some((nb) => (nb.x - a2.x) * nx + (nb.y - a2.y) * ny < -1.5);
+
+    const symmetric1 = hasPos1 && hasNeg1;
+    const symmetric2 = hasPos2 && hasNeg2;
+    const isSymmetricJunction =
+      (symmetric1 && (nbs2.length === 0 || symmetric2)) ||
+      (symmetric2 && (nbs1.length === 0 || symmetric1));
+
+    if (isSymmetricJunction) {
+      const halfOff = 2.6;
+      const miterShift = (
+        vertex: Atom,
+        nbs: Atom[],
+        lbl: RenderAtomLabel,
+        sideSign: 1 | -1,
+        dirSign: 1 | -1
+      ): number => {
+        if (lbl.visible || nbs.length === 0) return 0;
+        // Find neighbor on `sideSign` side of the bond and compute exact u-coordinate where
+        // the offset parallel line meets that single bond line.
+        let bestMeet: number | null = null;
+        for (const nb of nbs) {
+          const vx = nb.x - vertex.x;
+          const vy = nb.y - vertex.y;
+          const dN = (vx * nx + vy * ny) * sideSign;
+          if (dN > 1.5) {
+            const dU = (vx * ux + vy * uy) * dirSign;
+            const meet = (dU / dN) * halfOff;
+            if (bestMeet === null || Math.abs(meet) < Math.abs(bestMeet)) {
+              bestMeet = meet;
+            }
+          }
+        }
+        if (bestMeet === null) return 0;
+        return Math.max(-5, Math.min(5, bestMeet));
+      };
+
+      const s1Pos = miterShift(a1, nbs1, l1, 1, 1);
+      const s1Neg = miterShift(a1, nbs1, l1, -1, 1);
+      const s2Pos = miterShift(a2, nbs2, l2, 1, -1);
+      const s2Neg = miterShift(a2, nbs2, l2, -1, -1);
+
+      return {
+        lines: [
+          {
+            x1: x1 + ux * s1Pos + nx * halfOff,
+            y1: y1 + uy * s1Pos + ny * halfOff,
+            x2: x2 - ux * s2Pos + nx * halfOff,
+            y2: y2 - uy * s2Pos + ny * halfOff,
+          },
+          {
+            x1: x1 + ux * s1Neg - nx * halfOff,
+            y1: y1 + uy * s1Neg - ny * halfOff,
+            x2: x2 - ux * s2Neg - nx * halfOff,
+            y2: y2 - uy * s2Neg - ny * halfOff,
+          },
+        ],
+      };
+    }
+
+    // In-chain acyclic double bond: continuous main line + side-offset inner line
     let sign: 1 | -1;
     if (Math.abs(dotSum) > 1.5) {
       sign = dotSum > 0 ? 1 : -1;
@@ -362,9 +428,18 @@ export function exportToSvgString(
     transparent?: boolean;
     padding?: number;
     stereoLabels?: StereoLabels;
+    showStereoLabels?: boolean;
+    showChiralAsterisks?: boolean;
   } = {}
 ): string {
-  const { useCpkColors = true, transparent = false, padding = 36, stereoLabels } = options;
+  const {
+    useCpkColors = true,
+    transparent = false,
+    padding = 36,
+    stereoLabels,
+    showStereoLabels = Boolean(stereoLabels),
+    showChiralAsterisks = false,
+  } = options;
   const annotations = graph.annotations ?? [];
   if (graph.atoms.length === 0 && annotations.length === 0) {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120"></svg>`;
@@ -448,13 +523,15 @@ export function exportToSvgString(
   }
 
   const stereoParts: string[] = [];
-  if (stereoLabels) {
+  if (stereoLabels && showStereoLabels) {
     for (const [aid, tag] of Object.entries(stereoLabels.atomStereo)) {
       const a = atomMap.get(aid);
       if (!a) continue;
       const openAng = computeOptimalSproutAngle(aid, graph);
-      const sx = a.x + Math.cos(openAng) * 16;
-      const sy = a.y + Math.sin(openAng) * 16 + 3.5;
+      const hasAsterisk = showChiralAsterisks && stereoLabels.chiralAtomIds.includes(aid);
+      const distR = hasAsterisk ? 24 : 16;
+      const sx = a.x + Math.cos(openAng) * distR;
+      const sy = a.y + Math.sin(openAng) * distR + 3.5;
       stereoParts.push(
         `<text x="${sx.toFixed(2)}" y="${sy.toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="10.5" font-style="italic" font-weight="700" fill="#4f46e5" stroke="#ffffff" stroke-width="3" paint-order="stroke">(${tag})</text>`
       );
@@ -469,6 +546,18 @@ export function exportToSvgString(
       const my = (a1.y + a2.y) / 2 - 8;
       stereoParts.push(
         `<text x="${mx.toFixed(2)}" y="${my.toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="10" font-style="italic" font-weight="700" fill="#0d9488">(${tag})</text>`
+      );
+    }
+  }
+  if (stereoLabels && showChiralAsterisks) {
+    for (const aid of stereoLabels.chiralAtomIds) {
+      const a = atomMap.get(aid);
+      if (!a) continue;
+      const openAng = computeOptimalSproutAngle(aid, graph);
+      const sx = a.x + Math.cos(openAng) * 12.5;
+      const sy = a.y + Math.sin(openAng) * 12.5 + 5.5;
+      stereoParts.push(
+        `<text x="${sx.toFixed(2)}" y="${sy.toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="800" fill="#e11d48" stroke="#ffffff" stroke-width="3" paint-order="stroke">*</text>`
       );
     }
   }
@@ -538,7 +627,14 @@ export function exportToSvgString(
  */
 export async function exportToPngBlob(
   graph: MoleculeGraph,
-  options: { useCpkColors?: boolean; transparent?: boolean; scale?: number; stereoLabels?: StereoLabels } = {}
+  options: {
+    useCpkColors?: boolean;
+    transparent?: boolean;
+    scale?: number;
+    stereoLabels?: StereoLabels;
+    showStereoLabels?: boolean;
+    showChiralAsterisks?: boolean;
+  } = {}
 ): Promise<Blob> {
   const { scale = 3 } = options;
   const svgStr = exportToSvgString(graph, options);

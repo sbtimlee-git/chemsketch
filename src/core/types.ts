@@ -122,6 +122,7 @@ export interface ValenceWarning {
 export interface StereoLabels {
   atomStereo: Record<string, 'R' | 'S'>;
   bondStereo: Record<string, 'E' | 'Z'>;
+  chiralAtomIds: string[];
 }
 
 export interface MoleculeProperties {

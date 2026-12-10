@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { detectEmbedConfig, setupEmbedBridge } from '../bridge/embedBridge';
 import {
-  clean2DLayout,
+  cleanAllMoleculesIndividually,
   cleanSelected2DLayout,
   computeFullProperties,
   computeMultiMoleculeProperties,
@@ -120,6 +120,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   const [selectedRing, setSelectedRing] = useState<RingTemplateId>('benzene');
   const [useCpkColors, setUseCpkColors] = useState(true);
   const [showStereoLabels, setShowStereoLabels] = useState(true);
+  const [showChiralAsterisks, setShowChiralAsterisks] = useState(false);
   const [viewport, setViewport] = useState<ViewportState>({ panX: 0, panY: 0, zoom: 1 });
   const [selectedAtomIds, setSelectedAtomIds] = useState<Set<string>>(new Set());
   const [selectedBondIds, setSelectedBondIds] = useState<Set<string>>(new Set());
@@ -338,9 +339,13 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     }
     const atomStereo: Record<string, 'R' | 'S'> = {};
     const bondStereo: Record<string, 'E' | 'Z'> = {};
+    const chiralAtomIdSet = new Set<string>();
     for (const comp of moleculeComponents) {
       Object.assign(atomStereo, comp.properties.stereo.atomStereo);
       Object.assign(bondStereo, comp.properties.stereo.bondStereo);
+      for (const cid of comp.properties.stereo.chiralAtomIds) {
+        chiralAtomIdSet.add(cid);
+      }
     }
     const joinedSmiles = moleculeComponents
       .map((c) => c.properties.smiles)
@@ -350,7 +355,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
       ...base,
       smiles: joinedSmiles || base.smiles,
       valenceWarnings: moleculeComponents.flatMap((c) => c.properties.valenceWarnings),
-      stereo: { atomStereo, bondStereo },
+      stereo: { atomStereo, bondStereo, chiralAtomIds: Array.from(chiralAtomIdSet) },
     };
   }, [graph, moleculeComponents]);
 
@@ -457,7 +462,9 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         useCpkColors,
         transparent: true,
         scale: 3,
-        stereoLabels: showStereoLabels ? properties.stereo : undefined,
+        stereoLabels: properties.stereo,
+        showStereoLabels,
+        showChiralAsterisks,
       }).then((blob) => {
         clipEntry.pngByteSize = blob.size;
         return blob;
@@ -474,7 +481,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     } else {
       showToast('이 브라우저에서는 PNG 이미지 클립보드 복사를 지원하지 않습니다.');
     }
-  }, [getCopySubGraph, useCpkColors, showStereoLabels, properties.stereo, showToast]);
+  }, [getCopySubGraph, useCpkColors, showStereoLabels, showChiralAsterisks, properties.stereo, showToast]);
 
   const copyStructureAsMol = useCallback(() => {
     const target = getCopySubGraph();
@@ -762,9 +769,11 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         const cleaned = cleanSelected2DLayout(graph, selectedAtomIds, getCanvasCenter());
         commitGraph(cleaned);
       } else {
-        const cleaned = clean2DLayout(graph, getCanvasCenter());
+        const cleaned = cleanAllMoleculesIndividually(graph, getCanvasCenter());
         commitGraph(cleaned);
-        setTimeout(() => fitToView(cleaned), 10);
+        if (moleculeComponents.length <= 1) {
+          setTimeout(() => fitToView(cleaned), 10);
+        }
       }
       showToast('구조를 정리했습니다.');
     } catch {
@@ -869,7 +878,13 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
             onClick={handleClean2D}
             disabled={graph.atoms.length === 0}
-            title={hasRotatableSelection ? '선택 영역의 2D 구조 정리' : '전체 2D 구조 정리'}
+            title={
+              hasRotatableSelection
+                ? '선택 영역의 2D 구조 정리'
+                : moleculeComponents.length > 1
+                ? '각 분자를 개별적으로 제자리에서 2D 구조 정리'
+                : '2D 구조 정리'
+            }
           >
             <Sparkles size={14} />
             <span>구조 정리</span>
@@ -913,14 +928,25 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             <span>{useCpkColors ? 'CPK' : '흑백'}</span>
           </button>
 
-          <button
-            type="button"
-            className={`tool-chip ${showStereoLabels ? 'active-soft' : ''}`}
-            onClick={() => setShowStereoLabels((v) => !v)}
-            title="IUPAC CIP 입체 표기 (R)/(S) 및 (E)/(Z) 표시 토글"
-          >
-            <span style={{ fontStyle: 'italic', fontWeight: 700 }}>R/S</span>
-          </button>
+          <div className="btn-group">
+            <button
+              type="button"
+              className={`tool-chip ${showStereoLabels ? 'active-soft' : ''}`}
+              onClick={() => setShowStereoLabels((v) => !v)}
+              title="IUPAC CIP 입체 표기 (R)/(S) 및 (E)/(Z) 표시 토글"
+            >
+              <span style={{ fontStyle: 'italic', fontWeight: 700 }}>R/S</span>
+            </button>
+            <button
+              type="button"
+              className={`tool-chip ${showChiralAsterisks ? 'active-soft' : ''}`}
+              onClick={() => setShowChiralAsterisks((v) => !v)}
+              title="Chiral Center 별표(*) 표시 토글"
+              aria-pressed={showChiralAsterisks}
+            >
+              <span style={{ fontWeight: 800, fontSize: 15, lineHeight: 1, color: showChiralAsterisks ? '#e11d48' : undefined }}>*</span>
+            </button>
+          </div>
         </div>
 
         <div className="topbar-right">
@@ -1257,6 +1283,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             selectedRing={selectedRing}
             useCpkColors={useCpkColors}
             showStereoLabels={showStereoLabels}
+            showChiralAsterisks={showChiralAsterisks}
             stereoLabels={properties.stereo}
             valenceWarnings={properties.valenceWarnings}
             viewport={viewport}
@@ -1277,6 +1304,8 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         {/* Right Inspector: Per-Molecule Properties */}
         <PropertiesPanel
           components={moleculeComponents}
+          showChiralAsterisks={showChiralAsterisks}
+          onToggleChiralAsterisks={() => setShowChiralAsterisks((v) => !v)}
           onSelectComponent={(atomIds, bondIds) => {
             setSelectedAtomIds(new Set(atomIds));
             setSelectedBondIds(new Set(bondIds));
@@ -1302,7 +1331,9 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           graph={graph}
           payload={exportPayload}
           useCpkColors={useCpkColors}
-          stereoLabels={showStereoLabels ? properties.stereo : undefined}
+          stereoLabels={properties.stereo}
+          showStereoLabels={showStereoLabels}
+          showChiralAsterisks={showChiralAsterisks}
           isEmbedded={isEmbedded}
           onSendToHost={handleSendToHost}
           onClose={() => setShowExport(false)}
