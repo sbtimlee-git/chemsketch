@@ -282,7 +282,7 @@ body,
 
 /* Left Vertical Tool Palette */
 .left-toolbar {
-  width: 84px;
+  width: 90px;
   background: var(--bg-panel);
   border-right: 1px solid var(--border);
   padding: 8px 6px;
@@ -291,6 +291,7 @@ body,
   gap: 10px;
   overflow-y: auto;
   flex-shrink: 0;
+  transition: width 0.14s ease;
 }
 
 .tool-section {
@@ -1293,13 +1294,17 @@ body,
   pointer-events: none;
 }
 
-.left-flyout-popover {
+.left-flyout-bridge {
   position: fixed;
-  left: 88px;
+  z-index: 60;
+  padding-left: 6px;
+  background: transparent;
+}
+
+.left-flyout-popover {
   width: 272px;
   max-height: calc(100vh - 76px);
   overflow-y: auto;
-  z-index: 60;
   background: #ffffff;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
@@ -1310,11 +1315,6 @@ body,
   gap: 8px;
   user-select: none;
   -webkit-user-select: none;
-}
-
-.left-flyout-popover.is-dragging {
-  border-color: var(--accent);
-  box-shadow: 0 18px 42px rgba(37, 99, 235, 0.22);
 }
 
 .flyout-header {
@@ -1635,11 +1635,23 @@ body,
   background: #ffffff;
   color: #be123c;
   border-radius: 999px;
-  padding: 2px 9px;
-  font-size: 10.5px;
-  font-weight: 700;
+  padding: 0 10px;
+  height: 24px;
+  min-width: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
+  overflow: hidden;
   transition: all 0.14s ease;
+}
+
+.chiral-star-glyph {
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-block;
+  transform: translateY(4.5px);
 }
 
 .chiral-toggle-btn:hover {
@@ -2010,4 +2022,92 @@ body,
 .mini-icon-link:hover {
   background: var(--accent-soft);
   border-color: var(--accent-border);
+}
+
+/* Individual Inline-Expanded Category Cards in Left Sidebar */
+.inline-cat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+}
+
+.inline-cat-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.inline-cat-collapse-btn {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 1px 3px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.inline-cat-collapse-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Clickable Formula/MW Summary Hero & Collapsible Molecule Details */
+.formula-hero-toggle {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.formula-hero-toggle:hover {
+  border-color: var(--accent-border);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
+}
+
+.formula-expand-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 2px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(37, 99, 235, 0.18);
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--accent);
+}
+
+.mol-details-collapse {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Curved Arrow Midpoint Curvature Handle */
+.curve-bend-handle {
+  opacity: 0.82;
+  transition: opacity 0.12s ease;
+}
+
+.curve-bend-handle:hover,
+.curve-bend-handle.is-active {
+  opacity: 1;
+}
+
+.curve-bend-handle:hover .curve-handle-outer {
+  fill: #eff6ff;
+  stroke-width: 2.1;
 }

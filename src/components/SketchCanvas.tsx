@@ -66,6 +66,7 @@ import {
   Language,
   MoleculeGraph,
   Point,
+  ReactionArrowAnnotation,
   RingTemplateId,
   StereoLabels,
   ToolType,
@@ -136,6 +137,16 @@ interface ArrowDragState {
   start: Point;
   end: Point;
   hasDragged: boolean;
+}
+
+interface CurveDragState {
+  annId: string;
+  baseGraph: MoleculeGraph;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  moved: boolean;
 }
 
 interface MoveDragState {
@@ -267,6 +278,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const [eraseTrail, setEraseTrail] = useState<Point[] | null>(null);
   const [chainDrag, setChainDrag] = useState<ChainDragState | null>(null);
   const [arrowDrag, setArrowDrag] = useState<ArrowDragState | null>(null);
+  const [curveDrag, setCurveDrag] = useState<CurveDragState | null>(null);
   const [moveDrag, setMoveDrag] = useState<MoveDragState | null>(null);
   const [moveAnn, setMoveAnn] = useState<MoveAnnState | null>(null);
   const [rotateDrag, setRotateDrag] = useState<RotateDragState | null>(null);
@@ -409,6 +421,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         setEraseTrail(null);
         setChainDrag(null);
         setArrowDrag(null);
+        setCurveDrag(null);
         setMarquee(null);
         setLasso(null);
         setRotateDrag(null);
@@ -479,12 +492,32 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     setEraseTrail(null);
     setChainDrag(null);
     setArrowDrag(null);
+    setCurveDrag(null);
     setMarquee(null);
     setLasso(null);
     setRotateDrag(null);
     setMoveAnn(null);
     setLiveGraphOverride(null);
     onToolChange(activeTool === 'erase' ? 'bond-single' : 'erase');
+  };
+
+  const handleCurveHandlePointerDown = (
+    ann: ReactionArrowAnnotation,
+    e: React.PointerEvent<SVGGElement>
+  ) => {
+    if (e.button !== 0 || activeTool === 'erase') return;
+    e.stopPropagation();
+    e.preventDefault();
+    svgRef.current?.setPointerCapture(e.pointerId);
+    setCurveDrag({
+      annId: ann.id,
+      baseGraph: displayGraph,
+      x1: ann.x1,
+      y1: ann.y1,
+      x2: ann.x2,
+      y2: ann.y2,
+      moved: false,
+    });
   };
 
   const handleRotateHandlePointerDown = (e: React.PointerEvent<SVGGElement>) => {
@@ -942,6 +975,28 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
+    if (curveDrag) {
+      const dx = curveDrag.x2 - curveDrag.x1;
+      const dy = curveDrag.y2 - curveDrag.y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const midX = (curveDrag.x1 + curveDrag.x2) / 2;
+      const midY = (curveDrag.y1 + curveDrag.y2) / 2;
+      const nx = dy / len;
+      const ny = -dx / len;
+      const apexOffset = (worldPt.x - midX) * nx + (worldPt.y - midY) * ny;
+      let nextCurveOffset = Math.max(-260, Math.min(260, apexOffset * 2));
+      if (!e.shiftKey && Math.abs(nextCurveOffset) < 6) {
+        nextCurveOffset = 0;
+      }
+      setLiveGraphOverride(
+        updateAnnotation(curveDrag.baseGraph, curveDrag.annId, (a) =>
+          a.type === 'arrow' ? { ...a, curveOffset: nextCurveOffset } : a
+        )
+      );
+      if (!curveDrag.moved) setCurveDrag({ ...curveDrag, moved: true });
+      return;
+    }
+
     if (arrowDrag) {
       const d = dist(arrowDrag.start, worldPt);
       if (d >= 12) {
@@ -1098,6 +1153,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     if (ringDrag) {
       onCommitGraph(applyRingPreview(displayGraph, ringDrag.currentPreview));
       setRingDrag(null);
+      return;
+    }
+
+    if (curveDrag) {
+      if (curveDrag.moved && liveGraphOverride) {
+        onCommitGraph(liveGraphOverride);
+      }
+      setLiveGraphOverride(null);
+      setCurveDrag(null);
       return;
     }
 
@@ -1397,7 +1461,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   };
 
   const cursorClass =
-    panDrag || spacePressed || rotateDrag
+    panDrag || spacePressed || rotateDrag || curveDrag
       ? 'cursor-grab'
       : moveDrag || ((activeTool === 'select' || activeTool === 'lasso') && isCursorInSelectionBox)
       ? 'cursor-move'
@@ -1477,10 +1541,21 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     }
     const c = ann.color ?? '#0f172a';
     const arrowStyle = ann.style ?? 'straight';
-    const arrowData = computeArrowRenderData(ann.x1, ann.y1, ann.x2, ann.y2, arrowStyle);
+    const isCurved = arrowStyle === 'curved' || arrowStyle === 'curved-half';
+    const isDraggingThisCurve = curveDrag?.annId === ann.id;
+    const arrowData = computeArrowRenderData(
+      ann.x1,
+      ann.y1,
+      ann.x2,
+      ann.y2,
+      arrowStyle,
+      ann.curveOffset
+    );
+    const chordMidX = (ann.x1 + ann.x2) / 2;
+    const chordMidY = (ann.y1 + ann.y2) / 2;
     return (
       <g key={ann.id} data-arrow-style={arrowStyle}>
-        {isHov && (
+        {(isHov || isDraggingThisCurve) && (
           <path
             d={arrowData.haloPath}
             fill="none"
@@ -1488,6 +1563,19 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             strokeWidth={12}
             strokeLinecap="round"
             opacity={0.16}
+          />
+        )}
+        {isCurved && isDraggingThisCurve && (
+          <line
+            x1={chordMidX}
+            y1={chordMidY}
+            x2={arrowData.labelX}
+            y2={arrowData.labelY}
+            stroke="#2563eb"
+            strokeWidth={1.2}
+            strokeDasharray="3 3"
+            opacity={0.7}
+            style={{ pointerEvents: 'none' }}
           />
         )}
         <path
@@ -1499,10 +1587,39 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           strokeDasharray={arrowData.dashArray}
         />
         <polygon points={arrowData.headPolygon} fill={c} />
+        {isCurved && activeTool !== 'erase' && (
+          <g
+            className={`curve-bend-handle ${isDraggingThisCurve ? 'is-active' : ''}`}
+            data-curve-handle={ann.id}
+            transform={`translate(${arrowData.labelX}, ${arrowData.labelY})`}
+            onPointerDown={(e) => handleCurveHandlePointerDown(ann, e)}
+            style={{ cursor: isDraggingThisCurve ? 'grabbing' : 'grab' }}
+          >
+            <title>{t.curveHandleTooltip}</title>
+            <circle cx={0} cy={0} r={11} fill="transparent" />
+            <circle
+              className="curve-handle-outer"
+              cx={0}
+              cy={0}
+              r={isDraggingThisCurve ? 7 : 6}
+              fill={isDraggingThisCurve ? '#2563eb' : '#ffffff'}
+              stroke="#2563eb"
+              strokeWidth={1.8}
+            />
+            <circle
+              className="curve-handle-dot"
+              cx={0}
+              cy={0}
+              r={2.1}
+              fill={isDraggingThisCurve ? '#ffffff' : '#2563eb'}
+              style={{ pointerEvents: 'none' }}
+            />
+          </g>
+        )}
         {ann.labelAbove && (
           <text
             x={arrowData.labelX}
-            y={arrowData.labelY - 8}
+            y={arrowData.labelY - (isCurved ? 13 : 8)}
             textAnchor="middle"
             fontFamily="Inter, system-ui, sans-serif"
             fontSize="11.5"
@@ -1516,7 +1633,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         {ann.labelBelow && (
           <text
             x={arrowData.labelX}
-            y={arrowData.labelY + 17}
+            y={arrowData.labelY + (isCurved ? 20 : 17)}
             textAnchor="middle"
             fontFamily="Inter, system-ui, sans-serif"
             fontSize="11.5"

@@ -52,6 +52,8 @@ export interface ReactionArrowAnnotation {
   x2: number;
   y2: number;
   style?: ArrowStyle;
+  /** Signed perpendicular offset of the quadratic Bézier control point for curved arrows */
+  curveOffset?: number;
   labelAbove?: string;
   labelBelow?: string;
   color?: string;

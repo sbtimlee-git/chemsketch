@@ -68,6 +68,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
 
   const [ro5Expanded, setRo5Expanded] = useState(false);
   const [ro5HoverPos, setRo5HoverPos] = useState<{ x: number; y: number } | null>(null);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
 
   const [iupacResult, setIupacResult] = useState<IupacLookupResult | null>(null);
   const [iupacLoading, setIupacLoading] = useState(false);
@@ -218,7 +219,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
   };
 
   return (
-    <section className="panel-card">
+    <section className={`panel-card ${detailsExpanded ? 'is-details-open' : ''}`} data-mol-card>
       <div className="panel-card-header">
         {isMulti && onFocusClick ? (
           <button
@@ -310,7 +311,15 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
         </div>
       )}
 
-      <div className="formula-hero">
+      {/* Compact Summary Hero (Formula & MW) — click to expand/collapse detailed properties below */}
+      <button
+        type="button"
+        data-mol-expand-toggle
+        className={`formula-hero formula-hero-toggle ${detailsExpanded ? 'is-open' : ''}`}
+        onClick={() => setDetailsExpanded((v) => !v)}
+        aria-expanded={detailsExpanded}
+        title={detailsExpanded ? t.propsHideDetails : t.propsShowDetails}
+      >
         <div className="formula-top">
           <div className="formula-value">{properties.formula}</div>
           {(chiralCount > 0 || ezCount > 0) && (
@@ -336,92 +345,103 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
             </div>
           </div>
         </div>
-      </div>
-
-      {/* Consolidated Stereo & Chiral Center Controls (R/S + * toggles) */}
-      {hasAnyStereo && (
-        <div className="chiral-center-bar">
-          <div className="chiral-center-info">
-            <span className="chiral-star-dot">*</span>
-            <span>
-              <strong>
-                {chiralCenterCount > 0
-                  ? t.chiralCenterCount(chiralCenterCount)
-                  : `${t.stereoCenterLabel} (E/Z: ${ezCount})`}
-              </strong>
-            </span>
-          </div>
-          <div className="stereo-toggle-group">
-            <button
-              type="button"
-              data-rs-toggle
-              className={`rs-toggle-btn ${showStereoLabels ? 'active' : ''}`}
-              onClick={onToggleStereoLabels}
-              aria-pressed={showStereoLabels}
-              title={t.rsToggleTitle}
-            >
-              {showStereoLabels ? t.rsShowingBtn : t.rsShowBtn}
-            </button>
-            {chiralCenterCount > 0 && (
-              <button
-                type="button"
-                data-chiral-toggle
-                className={`chiral-toggle-btn ${showChiralAsterisks ? 'active' : ''}`}
-                onClick={onToggleChiralAsterisks}
-                aria-pressed={showChiralAsterisks}
-                title={t.chiralToggleTooltip}
-              >
-                {showChiralAsterisks ? t.chiralShowingBtn : t.chiralShowBtn}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      <div className="stats-grid">
-        <div className="stat-cell">
-          <span className="stat-k">{t.statHeavy}</span>
-          <span className="stat-v">{properties.heavyAtomCount}</span>
-        </div>
-        <div className="stat-cell">
-          <span className="stat-k">{t.statBonds}</span>
-          <span className="stat-v">{properties.bondCount}</span>
-        </div>
-        <div className="stat-cell">
-          <span className="stat-k">{t.statRings}</span>
-          <span className="stat-v">{properties.ringCount}</span>
-        </div>
-        <div className="stat-cell">
-          <span className="stat-k">cLogP</span>
-          <span className="stat-v">
-            {properties.cLogP !== undefined ? properties.cLogP.toFixed(2) : '—'}
+        <div className="formula-expand-bar">
+          <span className="formula-expand-label">
+            {detailsExpanded ? t.propsHideDetails : t.propsShowDetails}
           </span>
+          {detailsExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
         </div>
-        <div className="stat-cell">
-          <span className="stat-k">TPSA</span>
-          <span className="stat-v">
-            {properties.tpsa !== undefined ? properties.tpsa.toFixed(1) : '—'}
-          </span>
-        </div>
-        <div className="stat-cell">
-          <span className="stat-k">HBD/A</span>
-          <span className="stat-v">
-            {properties.hbd !== undefined && properties.hba !== undefined
-              ? `${properties.hbd}/${properties.hba}`
-              : '—'}
-          </span>
-        </div>
-      </div>
+      </button>
 
-      {properties.valenceWarnings.length > 0 && (
-        <div className="warning-box">
-          <AlertTriangle size={14} />
-          <div>
-            <strong>{t.valenceWarningTitle(properties.valenceWarnings.length)}</strong>
-            <div className="warning-detail">{properties.valenceWarnings[0].message}</div>
+      {/* Expandable Detailed Section (Chiral/Stereo Controls, Stats Grid, Warnings, SMILES, IUPAC/CAS) */}
+      {detailsExpanded && (
+        <div className="mol-details-collapse" data-mol-details>
+          {/* Consolidated Stereo & Chiral Center Controls (R/S + large * toggle) */}
+          {hasAnyStereo && (
+            <div className="chiral-center-bar">
+              <div className="chiral-center-info">
+                <span className="chiral-star-dot">*</span>
+                <span>
+                  <strong>
+                    {chiralCenterCount > 0
+                      ? t.chiralCenterCount(chiralCenterCount)
+                      : `${t.stereoCenterLabel} (E/Z: ${ezCount})`}
+                  </strong>
+                </span>
+              </div>
+              <div className="stereo-toggle-group">
+                <button
+                  type="button"
+                  data-rs-toggle
+                  className={`rs-toggle-btn ${showStereoLabels ? 'active' : ''}`}
+                  onClick={onToggleStereoLabels}
+                  aria-pressed={showStereoLabels}
+                  title={t.rsToggleTitle}
+                >
+                  {showStereoLabels ? t.rsShowingBtn : t.rsShowBtn}
+                </button>
+                {chiralCenterCount > 0 && (
+                  <button
+                    type="button"
+                    data-chiral-toggle
+                    className={`chiral-toggle-btn ${showChiralAsterisks ? 'active' : ''}`}
+                    onClick={onToggleChiralAsterisks}
+                    aria-pressed={showChiralAsterisks}
+                    title={t.chiralToggleTooltip}
+                  >
+                    <span className="chiral-star-glyph">
+                      {showChiralAsterisks ? t.chiralShowingBtn : t.chiralShowBtn}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="stats-grid">
+            <div className="stat-cell">
+              <span className="stat-k">{t.statHeavy}</span>
+              <span className="stat-v">{properties.heavyAtomCount}</span>
+            </div>
+            <div className="stat-cell">
+              <span className="stat-k">{t.statBonds}</span>
+              <span className="stat-v">{properties.bondCount}</span>
+            </div>
+            <div className="stat-cell">
+              <span className="stat-k">{t.statRings}</span>
+              <span className="stat-v">{properties.ringCount}</span>
+            </div>
+            <div className="stat-cell">
+              <span className="stat-k">cLogP</span>
+              <span className="stat-v">
+                {properties.cLogP !== undefined ? properties.cLogP.toFixed(2) : '—'}
+              </span>
+            </div>
+            <div className="stat-cell">
+              <span className="stat-k">TPSA</span>
+              <span className="stat-v">
+                {properties.tpsa !== undefined ? properties.tpsa.toFixed(1) : '—'}
+              </span>
+            </div>
+            <div className="stat-cell">
+              <span className="stat-k">HBD/A</span>
+              <span className="stat-v">
+                {properties.hbd !== undefined && properties.hba !== undefined
+                  ? `${properties.hbd}/${properties.hba}`
+                  : '—'}
+              </span>
+            </div>
           </div>
-        </div>
-      )}
+
+          {properties.valenceWarnings.length > 0 && (
+            <div className="warning-box">
+              <AlertTriangle size={14} />
+              <div>
+                <strong>{t.valenceWarningTitle(properties.valenceWarnings.length)}</strong>
+                <div className="warning-detail">{properties.valenceWarnings[0].message}</div>
+              </div>
+            </div>
+          )}
 
       {/* Isomeric SMILES (rounded pill with left copy icon) */}
       <div className="smiles-box">
@@ -544,6 +564,8 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
           </div>
         )}
       </div>
+        </div>
+      )}
     </section>
   );
 };

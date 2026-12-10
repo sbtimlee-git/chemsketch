@@ -1284,4 +1284,83 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(svg).toContain('Step 1: Pd/C');
     expect(svg).toContain('95% yield');
   });
+
+  it('renders flush-tip 4-point half-arrows and supports custom positive/negative curveOffset with hit-testing', () => {
+    // 1. Half-head arrows use 4-point flush-bottom harpoon polygons seamlessly meeting the shaft
+    for (const style of ['straight-half', 'dashed-half', 'curved-half'] as const) {
+      const data = computeArrowRenderData(100, 200, 220, 200, style);
+      const pts = data.headPolygon.trim().split(/\s+/);
+      expect(pts).toHaveLength(4);
+    }
+
+    // 2. Custom curveOffset shifts the curved arrow apex accurately in both + and - directions
+    const bowedUp = computeArrowRenderData(100, 200, 220, 200, 'curved', 80);
+    const bowedDown = computeArrowRenderData(100, 200, 220, 200, 'curved', -80);
+    // Midpoint y=200; curveOffset=+80 -> apex y = 200 - 40 = 160; curveOffset=-80 -> apex y = 200 + 40 = 240
+    expect(bowedUp.labelY).toBeCloseTo(160, 1);
+    expect(bowedDown.labelY).toBeCloseTo(240, 1);
+
+    // 3. Hit-testing respects custom negative curveOffset
+    const g = addAnnotation(
+      { atoms: [], bonds: [] },
+      { id: 'c_neg', type: 'arrow', x1: 100, y1: 200, x2: 220, y2: 200, style: 'curved-half', curveOffset: -80 }
+    );
+    expect(findNearestAnnotation({ x: 160, y: 240 }, g.annotations)?.id).toBe('c_neg');
+    expect(findNearestAnnotation({ x: 160, y: 160 }, g.annotations)).toBeNull();
+  });
+
+  it('produces smooth mitered wedge/dash junctions and prevents C=O from poking backward into adjacent dash bonds', () => {
+    // Carboxylic acid attached via dash bond: stereocenter(0,0) --dash--> C(23,40), C=O(0,80), C-OH(69,40)
+    const graph: MoleculeGraph = {
+      atoms: [
+        { id: 'sc', element: 'C', x: 0, y: 0, charge: 0 },
+        { id: 'r1', element: 'C', x: -46, y: 0, charge: 0 },
+        { id: 'co_c', element: 'C', x: 23, y: 40, charge: 0 },
+        { id: 'co_o', element: 'O', x: 0, y: 80, charge: 0 },
+        { id: 'oh', element: 'O', x: 69, y: 40, charge: 0 },
+      ],
+      bonds: [
+        { id: 'br', from: 'sc', to: 'r1', order: 1, stereo: 'none' },
+        { id: 'bdash', from: 'sc', to: 'co_c', order: 1, stereo: 'dash' },
+        { id: 'bco', from: 'co_c', to: 'co_o', order: 2, stereo: 'none' },
+        { id: 'boh', from: 'co_c', to: 'oh', order: 1, stereo: 'none' },
+      ],
+    };
+
+    const ringC = new Map();
+    const lSc = getAtomRenderLabel(graph.atoms[0], graph, true);
+    const lC = getAtomRenderLabel(graph.atoms[2], graph, true);
+    const lO = getAtomRenderLabel(graph.atoms[3], graph, true);
+
+    // 1. Dash bond stops with breathing margin before co_c(23,40) so last hash never collides with C(=O)OH
+    const dashPrim = computeBondPrimitives(graph.bonds[1], graph.atoms[0], graph.atoms[2], lSc, lC, ringC, graph);
+    expect(dashPrim.lines.length).toBeGreaterThanOrEqual(4);
+    const lastHash = dashPrim.lines[dashPrim.lines.length - 1];
+    const lastMid = { x: (lastHash.x1 + lastHash.x2) / 2, y: (lastHash.y1 + lastHash.y2) / 2 };
+    expect(Math.hypot(lastMid.x - 23, lastMid.y - 40)).toBeGreaterThan(3.5);
+
+    // 2. C=O double bond lines do NOT poke upward past co_c (y < 39.5) into the dash bond
+    const coPrim = computeBondPrimitives(graph.bonds[2], graph.atoms[2], graph.atoms[3], lC, lO, ringC, graph);
+    expect(coPrim.lines).toHaveLength(2);
+    for (const ln of coPrim.lines) {
+      expect(ln.y1).toBeGreaterThanOrEqual(38.0);
+    }
+
+    // 3. Wedge connecting into a multi-bond skeletal carbon uses a 5-point mitered polygon through the vertex
+    const wedgeGraph: MoleculeGraph = {
+      ...graph,
+      bonds: graph.bonds.map((b) => (b.id === 'bdash' ? { ...b, stereo: 'wedge' as const } : b)),
+    };
+    const wedgePrim = computeBondPrimitives(
+      wedgeGraph.bonds[1],
+      wedgeGraph.atoms[0],
+      wedgeGraph.atoms[2],
+      lSc,
+      lC,
+      ringC,
+      wedgeGraph
+    );
+    expect(wedgePrim.wedgePolygon).toBeDefined();
+    expect(wedgePrim.wedgePolygon!.trim().split(/\s+/)).toHaveLength(5);
+  });
 });

@@ -289,25 +289,96 @@ export function computeBondPrimitives(
   graph?: MoleculeGraph
 ): BondDrawPrimitives {
   const { x1, y1, x2, y2, ux, uy, len } = computeClippedBondCoords(a1, a2, l1, l2);
+  const clippedLen = Math.hypot(x2 - x1, y2 - y1) || 1;
   const nx = -uy;
   const ny = ux;
 
+  // Gather adjacent neighbor bonds at a1 and a2 for smooth mitered/beveled junctions
+  const nbs1: Array<{ nb: Atom; bond: Bond }> = [];
+  const nbs2: Array<{ nb: Atom; bond: Bond }> = [];
+  if (graph) {
+    const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
+    for (const b of graph.bonds) {
+      if (b.id === bond.id) continue;
+      if (b.from === a1.id || b.to === a1.id) {
+        const nb = atomMap.get(b.from === a1.id ? b.to : b.from);
+        if (nb) nbs1.push({ nb, bond: b });
+      }
+      if (b.from === a2.id || b.to === a2.id) {
+        const nb = atomMap.get(b.from === a2.id ? b.to : b.from);
+        if (nb) nbs2.push({ nb, bond: b });
+      }
+    }
+  }
+
   if (bond.order === 1 && bond.stereo === 'wedge') {
-    const halfW = 4.2;
-    const p2a = `${(x2 + nx * halfW).toFixed(2)},${(y2 + ny * halfW).toFixed(2)}`;
-    const p2b = `${(x2 - nx * halfW).toFixed(2)},${(y2 - ny * halfW).toFixed(2)}`;
-    const p1 = `${x1.toFixed(2)},${y1.toFixed(2)}`;
-    return { lines: [], wedgePolygon: `${p1} ${p2a} ${p2b}` };
+    const tipHalfW = l1.visible ? 0.55 : 0.9;
+    const baseHalfW = 3.7;
+    const fmt = (px: number, py: number) => `${px.toFixed(2)},${py.toFixed(2)}`;
+    const p1a = fmt(x1 + nx * tipHalfW, y1 + ny * tipHalfW);
+    const p1b = fmt(x1 - nx * tipHalfW, y1 - ny * tipHalfW);
+
+    if (!l2.visible && nbs2.length === 1) {
+      // Single outgoing bond at wide end: bevel wide edge parallel to outgoing bond for seamless flow
+      const nb = nbs2[0].nb;
+      const vx = nb.x - a2.x;
+      const vy = nb.y - a2.y;
+      const vLen = Math.hypot(vx, vy) || 1;
+      const cU = (vx * ux + vy * uy) / vLen;
+      const cN = (vx * nx + vy * ny) / vLen;
+      if (Math.abs(cN) > 0.25) {
+        const shiftPos = Math.max(-3.6, Math.min(3.6, (cU / cN) * baseHalfW));
+        const shiftNeg = -shiftPos;
+        const p2a = fmt(x2 + ux * shiftPos + nx * baseHalfW, y2 + uy * shiftPos + ny * baseHalfW);
+        const p2b = fmt(x2 + ux * shiftNeg - nx * baseHalfW, y2 + uy * shiftNeg - ny * baseHalfW);
+        return { lines: [], wedgePolygon: `${p1a} ${p2a} ${p2b} ${p1b}` };
+      }
+    } else if (!l2.visible && nbs2.length >= 2) {
+      // Multiple outgoing bonds at wide end (e.g. ring junction or C(=O)OH): miter each corner onto its adjacent bond
+      const sideShift = (sideSign: 1 | -1): number => {
+        let best: number | null = null;
+        for (const { nb, bond: nbBond } of nbs2) {
+          if (nbBond.stereo === 'dash') continue;
+          const vx = nb.x - a2.x;
+          const vy = nb.y - a2.y;
+          const dN = (vx * nx + vy * ny) * sideSign;
+          if (dN > 1.5) {
+            const dU = vx * ux + vy * uy;
+            const meet = (dU / dN) * baseHalfW;
+            if (best === null || Math.abs(meet) < Math.abs(best)) {
+              best = meet;
+            }
+          }
+        }
+        return best === null ? 0 : Math.max(-3.2, Math.min(2.6, best));
+      };
+      const sPos = sideShift(1);
+      const sNeg = sideShift(-1);
+      const p2a = fmt(x2 + ux * sPos + nx * baseHalfW, y2 + uy * sPos + ny * baseHalfW);
+      const p2c = fmt(x2, y2);
+      const p2b = fmt(x2 + ux * sNeg - nx * baseHalfW, y2 + uy * sNeg - ny * baseHalfW);
+      return { lines: [], wedgePolygon: `${p1a} ${p2a} ${p2c} ${p2b} ${p1b}` };
+    }
+
+    const p2a = fmt(x2 + nx * baseHalfW, y2 + ny * baseHalfW);
+    const p2b = fmt(x2 - nx * baseHalfW, y2 - ny * baseHalfW);
+    return { lines: [], wedgePolygon: `${p1a} ${p2a} ${p2b} ${p1b}` };
   }
 
   if (bond.order === 1 && bond.stereo === 'dash') {
-    const steps = Math.max(4, Math.round(len / 6.5));
+    // Keep clean breathing margin at skeletal junctions so hash bars never collide with adjacent bonds
+    const startMargin = !l1.visible && nbs1.length > 0 ? 4.2 : l1.visible ? 1.8 : 2.5;
+    const endMargin = !l2.visible && nbs2.length > 0 ? 4.8 : l2.visible ? 1.5 : 1.0;
+    const usableLen = Math.max(6, clippedLen - startMargin - endMargin);
+    const steps = Math.max(4, Math.round(usableLen / 5.4));
     const lines: Array<{ x1: number; y1: number; x2: number; y2: number; strokeWidth?: number }> = [];
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const cx = x1 + (x2 - x1) * t;
-      const cy = y1 + (y2 - y1) * t;
-      const halfW = 1.1 + t * 3.4;
+    for (let i = 0; i < steps; i++) {
+      const frac = steps === 1 ? 0.5 : i / (steps - 1);
+      const d = startMargin + frac * usableLen;
+      const cx = x1 + ux * d;
+      const cy = y1 + uy * d;
+      const tGlobal = d / Math.max(1, clippedLen);
+      const halfW = 0.85 + tGlobal * 2.85;
       lines.push({
         x1: cx - nx * halfW,
         y1: cy - ny * halfW,
@@ -346,37 +417,20 @@ export function computeBondPrimitives(
     // Acyclic double bond:
     // - If an endpoint sits at a chain bend with neighbors on BOTH sides (e.g. C=O carbonyl, ketone,
     //   ester, carboxylic acid, exocyclic C=C), draw TWO SYMMETRIC parallel lines centered on the vertex
-    //   and miter-join each line cleanly into its adjacent single bond so neither line floats!
+    //   and miter-join each line cleanly into its adjacent solid bond without poking into dash gaps!
     // - Otherwise (in-chain alkene like C-C=C or C-C=C-C), draw a continuous main line + inner parallel line.
     let dotSum = 0;
-    const nbs1: Atom[] = [];
-    const nbs2: Atom[] = [];
-
-    if (graph) {
-      const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
-      for (const b of graph.bonds) {
-        if (b.id === bond.id) continue;
-        if (b.from === a1.id || b.to === a1.id) {
-          const nb = atomMap.get(b.from === a1.id ? b.to : b.from);
-          if (nb) {
-            nbs1.push(nb);
-            dotSum += (nb.x - a1.x) * nx + (nb.y - a1.y) * ny;
-          }
-        }
-        if (b.from === a2.id || b.to === a2.id) {
-          const nb = atomMap.get(b.from === a2.id ? b.to : b.from);
-          if (nb) {
-            nbs2.push(nb);
-            dotSum += (nb.x - a2.x) * nx + (nb.y - a2.y) * ny;
-          }
-        }
-      }
+    for (const { nb } of nbs1) {
+      dotSum += (nb.x - a1.x) * nx + (nb.y - a1.y) * ny;
+    }
+    for (const { nb } of nbs2) {
+      dotSum += (nb.x - a2.x) * nx + (nb.y - a2.y) * ny;
     }
 
-    const hasPos1 = nbs1.some((nb) => (nb.x - a1.x) * nx + (nb.y - a1.y) * ny > 1.5);
-    const hasNeg1 = nbs1.some((nb) => (nb.x - a1.x) * nx + (nb.y - a1.y) * ny < -1.5);
-    const hasPos2 = nbs2.some((nb) => (nb.x - a2.x) * nx + (nb.y - a2.y) * ny > 1.5);
-    const hasNeg2 = nbs2.some((nb) => (nb.x - a2.x) * nx + (nb.y - a2.y) * ny < -1.5);
+    const hasPos1 = nbs1.some(({ nb }) => (nb.x - a1.x) * nx + (nb.y - a1.y) * ny > 1.5);
+    const hasNeg1 = nbs1.some(({ nb }) => (nb.x - a1.x) * nx + (nb.y - a1.y) * ny < -1.5);
+    const hasPos2 = nbs2.some(({ nb }) => (nb.x - a2.x) * nx + (nb.y - a2.y) * ny > 1.5);
+    const hasNeg2 = nbs2.some(({ nb }) => (nb.x - a2.x) * nx + (nb.y - a2.y) * ny < -1.5);
 
     const symmetric1 = hasPos1 && hasNeg1;
     const symmetric2 = hasPos2 && hasNeg2;
@@ -388,16 +442,15 @@ export function computeBondPrimitives(
       const halfOff = 2.6;
       const miterShift = (
         vertex: Atom,
-        nbs: Atom[],
+        nbs: Array<{ nb: Atom; bond: Bond }>,
         lbl: RenderAtomLabel,
         sideSign: 1 | -1,
         dirSign: 1 | -1
       ): number => {
         if (lbl.visible || nbs.length === 0) return 0;
-        // Find neighbor on `sideSign` side of the bond and compute exact u-coordinate where
-        // the offset parallel line meets that single bond line.
         let bestMeet: number | null = null;
-        for (const nb of nbs) {
+        let bestIsDash = false;
+        for (const { nb, bond: nbBond } of nbs) {
           const vx = nb.x - vertex.x;
           const vy = nb.y - vertex.y;
           const dN = (vx * nx + vy * ny) * sideSign;
@@ -406,11 +459,16 @@ export function computeBondPrimitives(
             const meet = (dU / dN) * halfOff;
             if (bestMeet === null || Math.abs(meet) < Math.abs(bestMeet)) {
               bestMeet = meet;
+              bestIsDash = nbBond.stereo === 'dash';
             }
           }
         }
         if (bestMeet === null) return 0;
-        return Math.max(-5, Math.min(5, bestMeet));
+        // Never shoot a double-bond line backward into empty space beside a dashed bond
+        if (bestIsDash) {
+          return Math.max(0, Math.min(4.2, bestMeet));
+        }
+        return Math.max(-4.2, Math.min(4.2, bestMeet));
       };
 
       const s1Pos = miterShift(a1, nbs1, l1, 1, 1);
@@ -447,8 +505,8 @@ export function computeBondPrimitives(
     }
 
     const offset = 5.0 * sign;
-    const hasSameSide1 = nbs1.some((nb) => ((nb.x - a1.x) * nx + (nb.y - a1.y) * ny) * sign > 1.5);
-    const hasSameSide2 = nbs2.some((nb) => ((nb.x - a2.x) * nx + (nb.y - a2.y) * ny) * sign > 1.5);
+    const hasSameSide1 = nbs1.some(({ nb }) => ((nb.x - a1.x) * nx + (nb.y - a1.y) * ny) * sign > 1.5);
+    const hasSameSide2 = nbs2.some(({ nb }) => ((nb.x - a2.x) * nx + (nb.y - a2.y) * ny) * sign > 1.5);
 
     const shorten1 = !l1.visible && hasSameSide1 ? Math.min(6.0, len * 0.16) : 0;
     const shorten2 = !l2.visible && hasSameSide2 ? Math.min(6.0, len * 0.16) : 0;
@@ -515,43 +573,81 @@ export function computeArrowRenderData(
   y1: number,
   x2: number,
   y2: number,
-  style: ArrowStyle = 'straight'
+  style: ArrowStyle = 'straight',
+  curveOffset?: number
 ): ArrowRenderData {
   const isCurved = style === 'curved' || style === 'curved-half';
   const isDashed = style === 'dashed' || style === 'dashed-half';
   const isHalf = style === 'straight-half' || style === 'dashed-half' || style === 'curved-half';
   const dashArray = isDashed ? '5 4' : undefined;
+  const hw = 1.0; // Exact half of 2px arrow shaft strokeWidth
 
   if (isCurved) {
-    const ctrl = computeCurvedArrowControlPoint(x1, y1, x2, y2);
+    const ctrl = computeCurvedArrowControlPoint(x1, y1, x2, y2, curveOffset);
     // Exact tangent at t = 1 of quadratic Bézier Q(t) is 2 * (P2 - ctrl)
-    const tx = x2 - ctrl.x;
-    const ty = y2 - ctrl.y;
-    const tLen = Math.hypot(tx, ty) || 1;
+    let tx = x2 - ctrl.x;
+    let ty = y2 - ctrl.y;
+    let tLen = Math.hypot(tx, ty);
+    if (tLen < 1e-3) {
+      tx = x2 - x1;
+      ty = y2 - y1;
+      tLen = Math.hypot(tx, ty) || 1;
+    }
     const ux = tx / tLen;
     const uy = ty / tLen;
-    // Outer normal (same side as curve bow, i.e., upper/outer barb for fishhook!)
-    const nx = uy;
-    const ny = -ux;
+    // Flip fishhook barb to outer bow side whenever user inverts curveOffset < 0
+    const barbSign = typeof curveOffset === 'number' && curveOffset < 0 ? -1 : 1;
+    const nx = uy * barbSign;
+    const ny = -ux * barbSign;
 
-    // Shorten shaft slightly before tip so arrowhead point is razor sharp
-    const shaftEndX = x2 - ux * 5.5;
-    const shaftEndY = y2 - uy * 5.5;
-    const baseX = x2 - ux * 11;
-    const baseY = y2 - uy * 11;
-    const pTip = `${x2.toFixed(2)},${y2.toFixed(2)}`;
-    const pOuter = `${(baseX + nx * 5.2).toFixed(2)},${(baseY + ny * 5.2).toFixed(2)}`;
-    const pInner = `${(baseX - nx * 4.8).toFixed(2)},${(baseY - ny * 4.8).toFixed(2)}`;
-    const pShaft = `${(x2 - ux * 8.2).toFixed(2)},${(y2 - uy * 8.2).toFixed(2)}`;
+    // De Casteljau subdivision: find exact parameter s so Q(s) stops cleanly inside the arrowhead base
+    const chordLen = Math.hypot(x2 - x1, y2 - y1) || 1;
+    const desiredTrim = Math.min(isHalf ? 8.2 : 6.8, chordLen * 0.42);
+    let lo = 0.05;
+    let hi = 1.0;
+    for (let iter = 0; iter < 10; iter++) {
+      const mid = (lo + hi) * 0.5;
+      const omt = 1 - mid;
+      const qx = omt * omt * x1 + 2 * omt * mid * ctrl.x + mid * mid * x2;
+      const qy = omt * omt * y1 + 2 * omt * mid * ctrl.y + mid * mid * y2;
+      if (Math.hypot(x2 - qx, y2 - qy) > desiredTrim) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    const s = (lo + hi) * 0.5;
+    const subCtrlX = x1 + s * (ctrl.x - x1);
+    const subCtrlY = y1 + s * (ctrl.y - y1);
+    const subEndX = (1 - s) * subCtrlX + s * (ctrl.x + s * (x2 - ctrl.x));
+    const subEndY = (1 - s) * subCtrlY + s * (ctrl.y + s * (y2 - ctrl.y));
 
-    // Midpoint at t = 0.5 on quadratic Bézier
+    const fmt = (px: number, py: number) => `${px.toFixed(2)},${py.toFixed(2)}`;
+    let headPolygon: string;
+    if (isHalf) {
+      // Seamless ChemDraw-style fishhook: inner edge flush with shaft inner edge right to sharp tip
+      const pTip = fmt(x2 - nx * hw, y2 - ny * hw);
+      const pOuter = fmt(x2 - ux * 12.0 + nx * 5.8, y2 - uy * 12.0 + ny * 5.8);
+      const pNotch = fmt(x2 - ux * 9.0 + nx * hw, y2 - uy * 9.0 + ny * hw);
+      const pBase = fmt(x2 - ux * 9.2 - nx * hw, y2 - uy * 9.2 - ny * hw);
+      headPolygon = `${pTip} ${pOuter} ${pNotch} ${pBase}`;
+    } else {
+      const baseX = x2 - ux * 11;
+      const baseY = y2 - uy * 11;
+      const pTip = fmt(x2, y2);
+      const pOuter = fmt(baseX + nx * 5.0, baseY + ny * 5.0);
+      const pInner = fmt(baseX - nx * 5.0, baseY - ny * 5.0);
+      headPolygon = `${pTip} ${pOuter} ${pInner}`;
+    }
+
+    // Midpoint at t = 0.5 on quadratic Bézier (also serves as curvature handle anchor)
     const apexX = 0.25 * x1 + 0.5 * ctrl.x + 0.25 * x2;
     const apexY = 0.25 * y1 + 0.5 * ctrl.y + 0.25 * y2;
 
     return {
-      shaftPath: `M ${x1.toFixed(2)} ${y1.toFixed(2)} Q ${ctrl.x.toFixed(2)} ${ctrl.y.toFixed(2)} ${shaftEndX.toFixed(2)} ${shaftEndY.toFixed(2)}`,
+      shaftPath: `M ${x1.toFixed(2)} ${y1.toFixed(2)} Q ${subCtrlX.toFixed(2)} ${subCtrlY.toFixed(2)} ${subEndX.toFixed(2)} ${subEndY.toFixed(2)}`,
       haloPath: `M ${x1.toFixed(2)} ${y1.toFixed(2)} Q ${ctrl.x.toFixed(2)} ${ctrl.y.toFixed(2)} ${x2.toFixed(2)} ${y2.toFixed(2)}`,
-      headPolygon: isHalf ? `${pTip} ${pOuter} ${pShaft}` : `${pTip} ${pOuter} ${pInner}`,
+      headPolygon,
       dashArray,
       labelX: apexX,
       labelY: apexY,
@@ -567,20 +663,39 @@ export function computeArrowRenderData(
   // Upper/left normal (for left->right arrow, points UP in SVG coords so half-harpoon barb sits cleanly on top)
   const nx = uy;
   const ny = -ux;
+  const fmt = (px: number, py: number) => `${px.toFixed(2)},${py.toFixed(2)}`;
 
-  const shaftEndX = x2 - ux * 6;
-  const shaftEndY = y2 - uy * 6;
+  if (isHalf) {
+    // Seamless ChemDraw-style harpoon: bottom edge runs straight & completely flush all the way to the sharp tip!
+    const trim = isDashed ? Math.min(9.6, len * 0.45) : Math.min(7.5, len * 0.45);
+    const shaftEndX = x2 - ux * trim;
+    const shaftEndY = y2 - uy * trim;
+    const pTip = fmt(x2 - nx * hw, y2 - ny * hw);
+    const pOuter = fmt(x2 - ux * 12.0 + nx * 5.8, y2 - uy * 12.0 + ny * 5.8);
+    const pNotch = fmt(x2 - ux * 9.0 + nx * hw, y2 - uy * 9.0 + ny * hw);
+    const pBase = fmt(x2 - ux * 9.2 - nx * hw, y2 - uy * 9.2 - ny * hw);
+    return {
+      shaftPath: `M ${x1.toFixed(2)} ${y1.toFixed(2)} L ${shaftEndX.toFixed(2)} ${shaftEndY.toFixed(2)}`,
+      haloPath: `M ${x1.toFixed(2)} ${y1.toFixed(2)} L ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+      headPolygon: `${pTip} ${pOuter} ${pNotch} ${pBase}`,
+      dashArray,
+      labelX: (x1 + x2) / 2,
+      labelY: (y1 + y2) / 2,
+    };
+  }
+
+  const shaftEndX = x2 - ux * Math.min(6.8, len * 0.45);
+  const shaftEndY = y2 - uy * Math.min(6.8, len * 0.45);
   const baseX = x2 - ux * 11;
   const baseY = y2 - uy * 11;
-  const pTip = `${x2.toFixed(2)},${y2.toFixed(2)}`;
-  const pTop = `${(baseX + nx * 5.0).toFixed(2)},${(baseY + ny * 5.0).toFixed(2)}`;
-  const pBot = `${(baseX - nx * 4.6).toFixed(2)},${(baseY - ny * 4.6).toFixed(2)}`;
-  const pShaft = `${(x2 - ux * 8.5).toFixed(2)},${(y2 - uy * 8.5).toFixed(2)}`;
+  const pTip = fmt(x2, y2);
+  const pTop = fmt(baseX + nx * 5.0, baseY + ny * 5.0);
+  const pBot = fmt(baseX - nx * 5.0, baseY - ny * 5.0);
 
   return {
     shaftPath: `M ${x1.toFixed(2)} ${y1.toFixed(2)} L ${shaftEndX.toFixed(2)} ${shaftEndY.toFixed(2)}`,
     haloPath: `M ${x1.toFixed(2)} ${y1.toFixed(2)} L ${x2.toFixed(2)} ${y2.toFixed(2)}`,
-    headPolygon: isHalf ? `${pTip} ${pTop} ${pShaft}` : `${pTip} ${pTop} ${pBot}`,
+    headPolygon: `${pTip} ${pTop} ${pBot}`,
     dashArray,
     labelX: (x1 + x2) / 2,
     labelY: (y1 + y2) / 2,
@@ -640,7 +755,14 @@ export function exportToSvgString(
   }
   for (const ann of annotations) {
     if (ann.type === 'arrow') {
-      const arrowData = computeArrowRenderData(ann.x1, ann.y1, ann.x2, ann.y2, ann.style ?? 'straight');
+      const arrowData = computeArrowRenderData(
+        ann.x1,
+        ann.y1,
+        ann.x2,
+        ann.y2,
+        ann.style ?? 'straight',
+        ann.curveOffset
+      );
       minX = Math.min(minX, ann.x1, ann.x2, arrowData.ctrlPoint?.x ?? ann.x1);
       maxX = Math.max(maxX, ann.x1, ann.x2, arrowData.ctrlPoint?.x ?? ann.x2);
       minY = Math.min(minY, ann.y1 - 16, ann.y2 - 16, (arrowData.ctrlPoint?.y ?? ann.y1) - 12);
@@ -780,7 +902,14 @@ export function exportToSvgString(
       );
     } else if (ann.type === 'arrow') {
       const c = ann.color ?? '#0f172a';
-      const arrowData = computeArrowRenderData(ann.x1, ann.y1, ann.x2, ann.y2, ann.style ?? 'straight');
+      const arrowData = computeArrowRenderData(
+        ann.x1,
+        ann.y1,
+        ann.x2,
+        ann.y2,
+        ann.style ?? 'straight',
+        ann.curveOffset
+      );
       annParts.push(
         `<path d="${arrowData.shaftPath}" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"${
           arrowData.dashArray ? ` stroke-dasharray="${arrowData.dashArray}"` : ''

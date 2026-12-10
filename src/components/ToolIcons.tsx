@@ -256,8 +256,8 @@ export const ArrowStyleIcon: React.FC<{ styleId: import('../core/types').ArrowSt
     case 'straight-half':
       return (
         <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-          <line x1="2.5" y1="11.5" x2="16" y2="11.5" />
-          <polygon points="18,11.5 11.8,6.5 13.5,11.5" fill="currentColor" stroke="none" />
+          <line x1="2.5" y1="12" x2="13.5" y2="12" />
+          <polygon points="18.2,12.9 11.4,7.2 13.0,11.1 12.6,12.9" fill="currentColor" stroke="none" />
         </svg>
       );
     case 'dashed':
@@ -270,22 +270,22 @@ export const ArrowStyleIcon: React.FC<{ styleId: import('../core/types').ArrowSt
     case 'dashed-half':
       return (
         <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-          <line x1="2.5" y1="11.5" x2="14.5" y2="11.5" strokeDasharray="2.5 2.5" />
-          <polygon points="18,11.5 11.8,6.5 13.5,11.5" fill="currentColor" stroke="none" />
+          <line x1="2.5" y1="12" x2="11.5" y2="12" strokeDasharray="2.4 2.4" />
+          <polygon points="18.2,12.9 11.4,7.2 13.0,11.1 12.6,12.9" fill="currentColor" stroke="none" />
         </svg>
       );
     case 'curved':
       return (
         <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
-          <path d="M 3 13.5 Q 9.5 3.5 15.8 11.2" />
+          <path d="M 3 13.5 Q 9.5 3.5 15.4 10.7" />
           <polygon points="17.8,13.5 16.5,7.6 11.8,11.2" fill="currentColor" stroke="none" />
         </svg>
       );
     case 'curved-half':
       return (
         <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
-          <path d="M 3 13.5 Q 9.5 3.5 16.2 11.8" />
-          <polygon points="17.8,13.8 16.8,7.4 14.3,10.5" fill="currentColor" stroke="none" />
+          <path d="M 3 13.8 Q 9.5 3.8 14.8 10.6" />
+          <polygon points="17.8,14.2 16.8,7.4 14.8,10.2 13.6,11.2" fill="currentColor" stroke="none" />
         </svg>
       );
   }

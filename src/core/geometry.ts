@@ -137,14 +137,23 @@ export function estimateMultilineTextBounds(text: string): { width: number; heig
   };
 }
 
-export function computeCurvedArrowControlPoint(x1: number, y1: number, x2: number, y2: number): Point {
+export function computeCurvedArrowControlPoint(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  curveOffset?: number
+): Point {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const len = Math.hypot(dx, dy) || 1;
   // Normal pointing "upward" (left-hand normal of left->right vector in SVG Y-down coords)
   const nx = dy / len;
   const ny = -dx / len;
-  const bow = Math.min(54, Math.max(20, len * 0.32));
+  const bow =
+    typeof curveOffset === 'number' && Number.isFinite(curveOffset)
+      ? curveOffset
+      : Math.min(54, Math.max(20, len * 0.32));
   return {
     x: (x1 + x2) / 2 + nx * bow,
     y: (y1 + y2) / 2 + ny * bow,
@@ -170,10 +179,10 @@ export function findNearestAnnotation(
     } else if (ann.type === 'arrow') {
       const isCurved = ann.style === 'curved' || ann.style === 'curved-half';
       if (isCurved) {
-        const ctrl = computeCurvedArrowControlPoint(ann.x1, ann.y1, ann.x2, ann.y2);
+        const ctrl = computeCurvedArrowControlPoint(ann.x1, ann.y1, ann.x2, ann.y2, ann.curveOffset);
         let minD = Infinity;
         let prev: Point = { x: ann.x1, y: ann.y1 };
-        const steps = 12;
+        const steps = 14;
         for (let s = 1; s <= steps; s++) {
           const t = s / steps;
           const omt = 1 - t;
