@@ -8,7 +8,7 @@ import {
   PanelLeftClose,
   Type,
 } from 'lucide-react';
-import { getElementInfo, QUICK_ELEMENTS } from '../core/elements';
+import { ElementInfo, getElementInfo, PERIODIC_TABLE_ELEMENTS, QUICK_ELEMENTS } from '../core/elements';
 import { FUNCTIONAL_GROUP_LIST, FUNCTIONAL_GROUPS } from '../core/functionalGroups';
 import { MEDCHEM_SCAFFOLD_LIST, RING_TEMPLATES } from '../core/geometry';
 import { I18N } from '../core/i18n';
@@ -182,6 +182,7 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
     paletteExpanded ? new Set(ALL_FLYOUT_KINDS) : new Set()
   );
   const [openKind, setOpenKind] = useState<FlyoutKind | null>(null);
+  const [hoveredElement, setHoveredElement] = useState<ElementInfo | null>(null);
   const [flyoutPos, setFlyoutPos] = useState<{ top: number; left: number }>({ top: 120, left: 90 });
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -202,6 +203,7 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
     clearCloseTimer();
     closeTimerRef.current = window.setTimeout(() => {
       setOpenKind(null);
+      setHoveredElement(null);
       closeTimerRef.current = null;
     }, 170);
   };
@@ -215,6 +217,7 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
       if (e.key === 'Escape' && openKind) {
         clearCloseTimer();
         setOpenKind(null);
+        setHoveredElement(null);
       }
     };
     const handleWindowPointerDown = (e: PointerEvent) => {
@@ -227,6 +230,7 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
       ) {
         clearCloseTimer();
         setOpenKind(null);
+        setHoveredElement(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -321,6 +325,7 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
 
     clearCloseTimer();
     setOpenKind(null);
+    setHoveredElement(null);
   };
 
   const handleToggleAllExpanded = () => {
@@ -358,7 +363,9 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
     const sidebarRight = containerRef.current?.getBoundingClientRect().right ?? rect.right;
     const estimatedHeight =
-      kind === 'groups'
+      kind === 'atoms'
+        ? 345
+        : kind === 'groups'
         ? 270
         : kind === 'scaffolds'
         ? 250
@@ -547,6 +554,16 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
                   );
                 })}
               </div>
+              <button
+                type="button"
+                data-open-periodic-table
+                className="pt-inline-open-btn"
+                onMouseEnter={(e) => handleTriggerMouseEnter('atoms', e)}
+                onMouseLeave={scheduleCloseFlyout}
+                onClick={(e) => handleTriggerMouseEnter('atoms', e)}
+              >
+                {t.periodicTableBtn}
+              </button>
             </div>
           ) : (
             <button
@@ -754,7 +771,7 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
       </div>
 
       {/* Hover-Activated Floating Flyout Popover (with seamless cursor bridge) */}
-      {openKind && !expandedKinds.has(openKind) && (
+      {openKind && (!expandedKinds.has(openKind) || openKind === 'atoms') && (
         <div
           ref={flyoutRef}
           className="left-flyout-bridge"
@@ -762,7 +779,10 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
           onMouseEnter={clearCloseTimer}
           onMouseLeave={scheduleCloseFlyout}
         >
-          <div className="left-flyout-popover" data-flyout-popover={openKind}>
+          <div
+            className={`left-flyout-popover ${openKind === 'atoms' ? 'is-periodic-table' : ''}`}
+            data-flyout-popover={openKind}
+          >
             {openKind === 'edit' && (
               <>
                 <div className="flyout-header">
@@ -836,33 +856,74 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
               </>
             )}
 
-            {openKind === 'atoms' && (
-              <>
-                <div className="flyout-header">
-                  <span>{t.flyoutAtomsHeader}</span>
-                  <span className="hint-chip">{t.dragAndReleaseHint}</span>
-                </div>
-                <div className="atom-grid">
-                  {QUICK_ELEMENTS.map((el) => {
-                    const info = getElementInfo(el);
-                    const active = activeTool === 'atom' && selectedElement === el;
-                    return (
-                      <button
-                        key={el}
-                        type="button"
-                        data-flyout-val={el}
-                        className={`atom-btn ${active ? 'active' : ''}`}
-                        style={{ '--atom-color': info.cpkColor } as React.CSSProperties}
-                        onClick={() => commitSelection('atoms', el)}
-                        title={`${info.name} (${el})`}
-                      >
-                        <span className="atom-symbol">{el}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
+            {openKind === 'atoms' && (() => {
+              const previewEl = hoveredElement ?? currentElInfo;
+              return (
+                <>
+                  <div className="flyout-header">
+                    <span>{t.flyoutAtomsHeader}</span>
+                    <span className="pt-preview-chip">
+                      <strong>{previewEl.atomicNumber}</strong> ·{' '}
+                      <strong style={{ color: previewEl.cpkColor }}>{previewEl.symbol}</strong>{' '}
+                      {previewEl.name} ({previewEl.atomicWeight.toFixed(2)})
+                    </span>
+                  </div>
+                  <div className="pt-grid" data-periodic-table>
+                    {/* Main table rows 1-7 */}
+                    {PERIODIC_TABLE_ELEMENTS.filter((el) => el.tableRow <= 7).map((el) => {
+                      const active = activeTool === 'atom' && selectedElement === el.symbol;
+                      return (
+                        <button
+                          key={el.symbol}
+                          type="button"
+                          data-flyout-val={el.symbol}
+                          data-pt-el={el.symbol}
+                          className={`pt-cell pt-cat-${el.category} ${active ? 'active' : ''}`}
+                          style={{
+                            gridRow: el.tableRow,
+                            gridColumn: el.tableCol,
+                          }}
+                          onMouseEnter={() => setHoveredElement(el)}
+                          onClick={() => commitSelection('atoms', el.symbol)}
+                          title={`${el.atomicNumber} ${el.name} (${el.symbol}) — ${el.atomicWeight}`}
+                        >
+                          <span className="pt-z">{el.atomicNumber}</span>
+                          <span className="pt-sym">{el.symbol}</span>
+                        </button>
+                      );
+                    })}
+                    {/* Lanthanide / Actinide range markers in main table */}
+                    <div className="pt-series-marker" style={{ gridRow: 6, gridColumn: 3 }}>57–71</div>
+                    <div className="pt-series-marker" style={{ gridRow: 7, gridColumn: 3 }}>89–103</div>
+                    {/* Subtle spacer row between main table and f-block */}
+                    <div className="pt-fblock-label" style={{ gridRow: 8, gridColumn: '1 / span 2' }}>La–Lu</div>
+                    <div className="pt-fblock-label" style={{ gridRow: 9, gridColumn: '1 / span 2' }}>Ac–Lr</div>
+                    {PERIODIC_TABLE_ELEMENTS.filter((el) => el.tableRow >= 8).map((el) => {
+                      const active = activeTool === 'atom' && selectedElement === el.symbol;
+                      return (
+                        <button
+                          key={el.symbol}
+                          type="button"
+                          data-flyout-val={el.symbol}
+                          data-pt-el={el.symbol}
+                          className={`pt-cell pt-cat-${el.category} ${active ? 'active' : ''}`}
+                          style={{
+                            gridRow: el.tableRow,
+                            gridColumn: el.tableCol,
+                          }}
+                          onMouseEnter={() => setHoveredElement(el)}
+                          onClick={() => commitSelection('atoms', el.symbol)}
+                          title={`${el.atomicNumber} ${el.name} (${el.symbol}) — ${el.atomicWeight}`}
+                        >
+                          <span className="pt-z">{el.atomicNumber}</span>
+                          <span className="pt-sym">{el.symbol}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
 
             {openKind === 'groups' && (
               <>

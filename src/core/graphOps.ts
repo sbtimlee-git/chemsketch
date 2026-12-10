@@ -4,6 +4,7 @@ import { NATIVE_ELEMENT_GROUPS, parseAtomFormulaInput } from './functionalGroups
 import {
   ATOM_HIT_RADIUS,
   BOND_HIT_DISTANCE,
+  computeCurvedArrowControlPoint,
   dist,
   distanceToSegment,
   findNearestAtom,
@@ -379,13 +380,18 @@ export function applySelectionColor(
   graph: MoleculeGraph,
   atomIds: Set<string>,
   bondIds: Set<string>,
-  color: string | undefined
+  color: string | undefined,
+  annIds?: Set<string>
 ): MoleculeGraph {
-  if (atomIds.size === 0 && bondIds.size === 0) return graph;
+  const hasAnns = Boolean(annIds && annIds.size > 0);
+  if (atomIds.size === 0 && bondIds.size === 0 && !hasAnns) return graph;
   return {
     ...graph,
     atoms: graph.atoms.map((a) => (atomIds.has(a.id) ? { ...a, color } : a)),
     bonds: graph.bonds.map((b) => (bondIds.has(b.id) ? { ...b, color } : b)),
+    annotations: hasAnns
+      ? (graph.annotations ?? []).map((n) => (annIds!.has(n.id) ? { ...n, color } : n))
+      : graph.annotations,
   };
 }
 
@@ -838,4 +844,280 @@ export function translateAnnotation(
     }
     return { ...ann, x: ann.x + dx, y: ann.y + dy };
   });
+}
+
+export function getCombinedSelectionCentroid(
+  graph: MoleculeGraph,
+  atomIds: Set<string>,
+  annIds: Set<string>
+): Point | null {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let count = 0;
+
+  for (const a of graph.atoms) {
+    if (atomIds.has(a.id)) {
+      minX = Math.min(minX, a.x);
+      maxX = Math.max(maxX, a.x);
+      minY = Math.min(minY, a.y);
+      maxY = Math.max(maxY, a.y);
+      count++;
+    }
+  }
+  for (const ann of graph.annotations ?? []) {
+    if (!annIds.has(ann.id)) continue;
+    count++;
+    if (ann.type === 'arrow') {
+      minX = Math.min(minX, ann.x1, ann.x2);
+      maxX = Math.max(maxX, ann.x1, ann.x2);
+      minY = Math.min(minY, ann.y1, ann.y2);
+      maxY = Math.max(maxY, ann.y1, ann.y2);
+      if (ann.style === 'curved' || ann.style === 'curved-half') {
+        const ctrl = computeCurvedArrowControlPoint(ann.x1, ann.y1, ann.x2, ann.y2, ann.curveOffset);
+        const apexX = 0.25 * ann.x1 + 0.5 * ctrl.x + 0.25 * ann.x2;
+        const apexY = 0.25 * ann.y1 + 0.5 * ctrl.y + 0.25 * ann.y2;
+        minX = Math.min(minX, apexX);
+        maxX = Math.max(maxX, apexX);
+        minY = Math.min(minY, apexY);
+        maxY = Math.max(maxY, apexY);
+      }
+    } else {
+      minX = Math.min(minX, ann.x);
+      maxX = Math.max(maxX, ann.x);
+      minY = Math.min(minY, ann.y);
+      maxY = Math.max(maxY, ann.y);
+    }
+  }
+  if (count === 0) return null;
+  return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+}
+
+export function translateSelection(
+  graph: MoleculeGraph,
+  atomIds: Set<string>,
+  annIds: Set<string>,
+  dx: number,
+  dy: number
+): MoleculeGraph {
+  if ((atomIds.size === 0 && annIds.size === 0) || (dx === 0 && dy === 0)) return graph;
+  return {
+    ...graph,
+    atoms:
+      atomIds.size > 0
+        ? graph.atoms.map((a) => (atomIds.has(a.id) ? { ...a, x: a.x + dx, y: a.y + dy } : a))
+        : graph.atoms,
+    annotations:
+      annIds.size > 0
+        ? (graph.annotations ?? []).map((ann) => {
+            if (!annIds.has(ann.id)) return ann;
+            if (ann.type === 'arrow') {
+              return { ...ann, x1: ann.x1 + dx, y1: ann.y1 + dy, x2: ann.x2 + dx, y2: ann.y2 + dy };
+            }
+            return { ...ann, x: ann.x + dx, y: ann.y + dy };
+          })
+        : graph.annotations,
+  };
+}
+
+/**
+ * Scale ONLY the selected atoms and annotations independently in X and Y around `anchor`
+ * (defaults to combined selection centroid). Preserves exact Bézier curvature on curved arrows
+ * and scales text annotation fontSize smoothly.
+ */
+export function scaleSelection(
+  graph: MoleculeGraph,
+  atomIds: Set<string>,
+  annIds: Set<string>,
+  scaleX: number,
+  scaleY: number,
+  anchor?: Point
+): MoleculeGraph {
+  if (atomIds.size === 0 && annIds.size === 0) return graph;
+  const sx = Math.max(0.15, Math.min(8, scaleX));
+  const sy = Math.max(0.15, Math.min(8, scaleY));
+  if (Math.abs(sx - 1) < 1e-6 && Math.abs(sy - 1) < 1e-6) return graph;
+
+  const pivot = anchor ?? getCombinedSelectionCentroid(graph, atomIds, annIds);
+  if (!pivot) return graph;
+
+  const atoms =
+    atomIds.size > 0
+      ? graph.atoms.map((a) =>
+          atomIds.has(a.id)
+            ? {
+                ...a,
+                x: pivot.x + (a.x - pivot.x) * sx,
+                y: pivot.y + (a.y - pivot.y) * sy,
+              }
+            : a
+        )
+      : graph.atoms;
+
+  const annotations =
+    annIds.size > 0
+      ? (graph.annotations ?? []).map((ann) => {
+          if (!annIds.has(ann.id)) return ann;
+          if (ann.type === 'arrow') {
+            const nx1 = pivot.x + (ann.x1 - pivot.x) * sx;
+            const ny1 = pivot.y + (ann.y1 - pivot.y) * sy;
+            const nx2 = pivot.x + (ann.x2 - pivot.x) * sx;
+            const ny2 = pivot.y + (ann.y2 - pivot.y) * sy;
+            if (ann.style === 'curved' || ann.style === 'curved-half') {
+              const oldCtrl = computeCurvedArrowControlPoint(
+                ann.x1,
+                ann.y1,
+                ann.x2,
+                ann.y2,
+                ann.curveOffset
+              );
+              const ncx = pivot.x + (oldCtrl.x - pivot.x) * sx;
+              const ncy = pivot.y + (oldCtrl.y - pivot.y) * sy;
+              const ndx = nx2 - nx1;
+              const ndy = ny2 - ny1;
+              const nLen = Math.hypot(ndx, ndy) || 1;
+              const nnx = ndy / nLen;
+              const nny = -ndx / nLen;
+              const nMidX = (nx1 + nx2) / 2;
+              const nMidY = (ny1 + ny2) / 2;
+              const nextCurveOffset = Math.max(
+                -260,
+                Math.min(260, (ncx - nMidX) * nnx + (ncy - nMidY) * nny)
+              );
+              return { ...ann, x1: nx1, y1: ny1, x2: nx2, y2: ny2, curveOffset: nextCurveOffset };
+            }
+            return { ...ann, x1: nx1, y1: ny1, x2: nx2, y2: ny2 };
+          }
+          if (ann.type === 'text') {
+            const baseFs = ann.fontSize ?? 13.5;
+            const geoScale = Math.sqrt(sx * sy);
+            const nextFs = Math.max(8, Math.min(48, Number((baseFs * geoScale).toFixed(1))));
+            return {
+              ...ann,
+              x: pivot.x + (ann.x - pivot.x) * sx,
+              y: pivot.y + (ann.y - pivot.y) * sy,
+              fontSize: nextFs,
+            };
+          }
+          return {
+            ...ann,
+            x: pivot.x + (ann.x - pivot.x) * sx,
+            y: pivot.y + (ann.y - pivot.y) * sy,
+          };
+        })
+      : graph.annotations;
+
+  return { ...graph, atoms, annotations };
+}
+
+export function rotateSelection(
+  graph: MoleculeGraph,
+  atomIds: Set<string>,
+  annIds: Set<string>,
+  angleRad: number,
+  pivot?: Point
+): MoleculeGraph {
+  if ((atomIds.size === 0 && annIds.size === 0) || Math.abs(angleRad) < 1e-9) return graph;
+  const center = pivot ?? getCombinedSelectionCentroid(graph, atomIds, annIds);
+  if (!center) return graph;
+  const cosA = Math.cos(angleRad);
+  const sinA = Math.sin(angleRad);
+  const rot = (x: number, y: number) => ({
+    x: center.x + (x - center.x) * cosA - (y - center.y) * sinA,
+    y: center.y + (x - center.x) * sinA + (y - center.y) * cosA,
+  });
+
+  return {
+    ...graph,
+    atoms:
+      atomIds.size > 0
+        ? graph.atoms.map((a) => (atomIds.has(a.id) ? { ...a, ...rot(a.x, a.y) } : a))
+        : graph.atoms,
+    annotations:
+      annIds.size > 0
+        ? (graph.annotations ?? []).map((ann) => {
+            if (!annIds.has(ann.id)) return ann;
+            if (ann.type === 'arrow') {
+              const p1 = rot(ann.x1, ann.y1);
+              const p2 = rot(ann.x2, ann.y2);
+              return { ...ann, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
+            }
+            return { ...ann, ...rot(ann.x, ann.y) };
+          })
+        : graph.annotations,
+  };
+}
+
+export function flipSelection(
+  graph: MoleculeGraph,
+  atomIds: Set<string>,
+  annIds: Set<string>,
+  axis: 'horizontal' | 'vertical'
+): MoleculeGraph {
+  if (atomIds.size === 0 && annIds.size === 0) return graph;
+  const center = getCombinedSelectionCentroid(graph, atomIds, annIds);
+  if (!center) return graph;
+  const flipPt = (x: number, y: number) =>
+    axis === 'horizontal'
+      ? { x: center.x - (x - center.x), y }
+      : { x, y: center.y - (y - center.y) };
+
+  const atoms =
+    atomIds.size > 0
+      ? graph.atoms.map((a) => (atomIds.has(a.id) ? { ...a, ...flipPt(a.x, a.y) } : a))
+      : graph.atoms;
+
+  const bonds =
+    atomIds.size > 0
+      ? graph.bonds.map((b) => {
+          if (!atomIds.has(b.from) || !atomIds.has(b.to)) return b;
+          if (b.stereo === 'wedge') return { ...b, stereo: 'dash' as BondStereo };
+          if (b.stereo === 'dash') return { ...b, stereo: 'wedge' as BondStereo };
+          return b;
+        })
+      : graph.bonds;
+
+  const annotations =
+    annIds.size > 0
+      ? (graph.annotations ?? []).map((ann) => {
+          if (!annIds.has(ann.id)) return ann;
+          if (ann.type === 'arrow') {
+            const p1 = flipPt(ann.x1, ann.y1);
+            const p2 = flipPt(ann.x2, ann.y2);
+            const nextOffset =
+              typeof ann.curveOffset === 'number' ? -ann.curveOffset : undefined;
+            return {
+              ...ann,
+              x1: p1.x,
+              y1: p1.y,
+              x2: p2.x,
+              y2: p2.y,
+              ...(nextOffset !== undefined ? { curveOffset: nextOffset } : {}),
+            };
+          }
+          return { ...ann, ...flipPt(ann.x, ann.y) };
+        })
+      : graph.annotations;
+
+  return { ...graph, atoms, bonds, annotations };
+}
+
+export function deleteSelection(
+  graph: MoleculeGraph,
+  atomIds: Set<string>,
+  bondIds: Set<string>,
+  annIds: Set<string>
+): MoleculeGraph {
+  let next =
+    atomIds.size > 0 || bondIds.size > 0
+      ? deleteAtomsAndBonds(graph, atomIds, bondIds)
+      : graph;
+  if (annIds.size > 0 && next.annotations) {
+    next = {
+      ...next,
+      annotations: next.annotations.filter((n) => !annIds.has(n.id)),
+    };
+  }
+  return next;
 }

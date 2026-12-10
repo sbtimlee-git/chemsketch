@@ -11,17 +11,20 @@ import {
   smilesToGraph,
 } from './chemEngine';
 import { computeBasicChemistry, expandSuperatoms, splitConnectedMolecules } from './chemistry';
+import { ELEMENTS, PERIODIC_TABLE_ELEMENTS } from './elements';
 import { parseAtomFormulaInput } from './functionalGroups';
 import {
   computeOptimalSproutAngle,
   computeRingDragPreview,
   computeRingPlacement,
   createRingDragAnchor,
+  estimateMultilineTextBounds,
   findNearestAnnotation,
   isPointInPolygon,
 } from './geometry';
 import {
   addAnnotation,
+  addIsolatedAtom,
   addOrUpdateBond,
   adjustAtomCharge,
   applyAtomFormula,
@@ -30,12 +33,14 @@ import {
   cloneSelection,
   cycleOrSetBond,
   deleteAtomsAndBonds,
+  deleteSelection,
   deriveSelectedBonds,
   eraseAlongSegment,
   eraseAtomSmart,
   flipAtoms,
   mergeSelectionToggle,
   rotateAtoms,
+  scaleSelection,
   setAtomElement,
   setAtomSuperatom,
   toggleAtomChiralMark,
@@ -1362,5 +1367,84 @@ describe('ChemSketch Core Chemistry Engine', () => {
     );
     expect(wedgePrim.wedgePolygon).toBeDefined();
     expect(wedgePrim.wedgePolygon!.trim().split(/\s+/)).toHaveLength(5);
+  });
+
+  it('includes all 118 Periodic Table elements (H-Og) and supports inserting any element with accurate MW', () => {
+    expect(PERIODIC_TABLE_ELEMENTS).toHaveLength(118);
+    const zSet = new Set(PERIODIC_TABLE_ELEMENTS.map((e) => e.atomicNumber));
+    expect(zSet.size).toBe(118);
+    expect(ELEMENTS['H'].atomicNumber).toBe(1);
+    expect(ELEMENTS['Pt'].atomicNumber).toBe(78);
+    expect(ELEMENTS['Au'].atomicNumber).toBe(79);
+    expect(ELEMENTS['U'].atomicNumber).toBe(92);
+    expect(ELEMENTS['Og'].atomicNumber).toBe(118);
+
+    // Insert Palladium & Platinum atoms and verify molecular weight & formula computation
+    let g: MoleculeGraph = { atoms: [], bonds: [] };
+    g = addIsolatedAtom(g, { x: 100, y: 100 }, 'Pt');
+    const ptProps = computeBasicChemistry(g);
+    expect(ptProps.formula).toBe('Pt');
+    expect(ptProps.molecularWeight).toBeCloseTo(195.08, 1);
+
+    let gAu: MoleculeGraph = { atoms: [], bonds: [] };
+    gAu = addIsolatedAtom(gAu, { x: 100, y: 100 }, 'Au');
+    expect(computeBasicChemistry(gAu).molecularWeight).toBeCloseTo(196.97, 1);
+  });
+
+  it('scales ONLY selected atoms and annotations independently in X and Y without affecting unselected objects', () => {
+    const graph: MoleculeGraph = {
+      atoms: [
+        { id: 'a1', element: 'C', x: 100, y: 100, charge: 0 },
+        { id: 'a2', element: 'C', x: 200, y: 100, charge: 0 },
+        { id: 'u1', element: 'C', x: 400, y: 300, charge: 0 },
+      ],
+      bonds: [{ id: 'b1', from: 'a1', to: 'a2', order: 1, stereo: 'none' }],
+      annotations: [
+        { id: 'arr1', type: 'arrow', x1: 100, y1: 200, x2: 200, y2: 200, style: 'curved', curveOffset: 40 },
+        { id: 'txt1', type: 'text', x: 150, y: 260, text: '텍스트 입력 테스트', fontSize: 13.5 },
+        { id: 'arr2', type: 'arrow', x1: 400, y1: 400, x2: 500, y2: 400, style: 'straight' },
+      ],
+    };
+
+    // Scale selected atoms (a1, a2) + selected arrow (arr1) + selected text (txt1) horizontally 2x and vertically 1.5x around (100, 100)
+    const scaled = scaleSelection(
+      graph,
+      new Set(['a1', 'a2']),
+      new Set(['arr1', 'txt1']),
+      2.0,
+      1.5,
+      { x: 100, y: 100 }
+    );
+
+    // Selected atoms scaled accurately
+    expect(scaled.atoms.find((a) => a.id === 'a1')!.x).toBeCloseTo(100, 4);
+    expect(scaled.atoms.find((a) => a.id === 'a2')!.x).toBeCloseTo(300, 4);
+    // Unselected atom untouched
+    expect(scaled.atoms.find((a) => a.id === 'u1')!.x).toBeCloseTo(400, 4);
+    expect(scaled.atoms.find((a) => a.id === 'u1')!.y).toBeCloseTo(300, 4);
+
+    // Selected curved arrow stretched 2x horizontally & curveOffset scaled 1.5x vertically!
+    const arr1 = scaled.annotations!.find((n) => n.id === 'arr1')!;
+    expect(arr1.type === 'arrow' && arr1.x2).toBeCloseTo(300, 4);
+    expect(arr1.type === 'arrow' && arr1.curveOffset).toBeCloseTo(60, 2);
+
+    // Selected text fontSize scaled smoothly
+    const txt1 = scaled.annotations!.find((n) => n.id === 'txt1')!;
+    expect(txt1.type === 'text' && txt1.fontSize).toBeGreaterThan(20);
+
+    // Unselected arrow untouched
+    const arr2 = scaled.annotations!.find((n) => n.id === 'arr2')!;
+    expect(arr2.type === 'arrow' && arr2.x2).toBeCloseTo(500, 4);
+
+    // Coloring and deleting selected annotations works cleanly
+    const colored = applySelectionColor(scaled, new Set(), new Set(), '#dc2626', new Set(['arr1']));
+    expect(colored.annotations!.find((n) => n.id === 'arr1')!.color).toBe('#dc2626');
+    const deleted = deleteSelection(colored, new Set(), new Set(), new Set(['arr1']));
+    expect(deleted.annotations!.some((n) => n.id === 'arr1')).toBe(false);
+    expect(deleted.annotations!.some((n) => n.id === 'arr2')).toBe(true);
+
+    // Korean placeholder width estimation is wide enough so full placeholder never truncates
+    const koBounds = estimateMultilineTextBounds('텍스트 입력 (예: 85% yield)');
+    expect(koBounds.width).toBeGreaterThan(180);
   });
 });

@@ -1635,9 +1635,9 @@ body,
   background: #ffffff;
   color: #be123c;
   border-radius: 999px;
-  padding: 0 10px;
-  height: 24px;
-  min-width: 34px;
+  padding: 0 8px;
+  height: 21px;
+  width: 36px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1647,11 +1647,11 @@ body,
 }
 
 .chiral-star-glyph {
-  font-size: 28px;
+  font-size: 20px;
   font-weight: 800;
   line-height: 1;
   display: inline-block;
-  transform: translateY(4.5px);
+  transform: translateY(3px);
 }
 
 .chiral-toggle-btn:hover {
@@ -1796,7 +1796,12 @@ body,
   background: #ffffff;
   color: #4f46e5;
   border-radius: 999px;
-  padding: 2px 8px;
+  padding: 0 8px;
+  height: 21px;
+  width: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 10.5px;
   font-style: italic;
   font-weight: 750;
@@ -1893,13 +1898,14 @@ body,
   font-weight: 600;
   color: #1e293b;
   text-align: center;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.92);
   border: 1.5px dashed var(--accent);
   border-radius: 6px;
-  padding: 2px 6px;
+  padding: 2px 8px;
   outline: none;
   resize: none;
   overflow: hidden;
+  white-space: pre;
   box-shadow: 0 4px 14px rgba(37, 99, 235, 0.14);
 }
 
@@ -2110,4 +2116,137 @@ body,
 .curve-bend-handle:hover .curve-handle-outer {
   fill: #eff6ff;
   stroke-width: 2.1;
+}
+
+/* Selection Box Resize Handles */
+.resize-handle:hover rect,
+.resize-handle.is-active rect {
+  fill: #2563eb;
+  stroke: #ffffff;
+}
+
+/* Full 118-Element Periodic Table Flyout Popover */
+.left-flyout-popover.is-periodic-table {
+  width: 552px;
+  max-width: calc(100vw - 170px);
+  padding: 10px 11px 11px;
+}
+
+.pt-preview-chip {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-main);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.pt-grid {
+  display: grid;
+  grid-template-columns: repeat(18, minmax(24px, 1fr));
+  grid-template-rows: repeat(7, 27px) 27px 27px;
+  gap: 2.5px;
+}
+
+.pt-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  border-radius: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #ffffff;
+  color: var(--text-main);
+  cursor: pointer;
+  line-height: 1;
+  transition: transform 0.1s ease, border-color 0.1s ease, box-shadow 0.1s ease;
+}
+
+.pt-cell:hover {
+  transform: scale(1.14);
+  z-index: 4;
+  border-color: var(--accent);
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.25);
+}
+
+.pt-cell.active {
+  background: var(--accent) !important;
+  border-color: var(--accent-hover) !important;
+  color: #ffffff !important;
+  z-index: 3;
+}
+
+.pt-cell.active .pt-z,
+.pt-cell.active .pt-sym {
+  color: #ffffff !important;
+}
+
+.pt-z {
+  font-size: 6.8px;
+  font-weight: 600;
+  color: #64748b;
+  line-height: 1;
+}
+
+.pt-sym {
+  font-size: 10.5px;
+  font-weight: 750;
+  line-height: 1.1;
+}
+
+/* Subtle chemical family tints */
+.pt-cat-nonmetal        { background: #eff6ff; border-color: #bfdbfe; }
+.pt-cat-halogen         { background: #ecfdf5; border-color: #a7f3d0; }
+.pt-cat-noble           { background: #f0f9ff; border-color: #bae6fd; }
+.pt-cat-alkali          { background: #fef2f2; border-color: #fecaca; }
+.pt-cat-alkaline        { background: #fff7ed; border-color: #fed7aa; }
+.pt-cat-metalloid       { background: #fefce8; border-color: #fde68a; }
+.pt-cat-post-transition { background: #f1f5f9; border-color: #cbd5e1; }
+.pt-cat-transition      { background: #f8fafc; border-color: #dbeafe; }
+.pt-cat-lanthanide      { background: #f0fdfa; border-color: #99f6e4; margin-top: 4px; }
+.pt-cat-actinide        { background: #fdf2f8; border-color: #fbcfe8; }
+
+.pt-series-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 6.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  border: 1px dashed var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-subtle);
+}
+
+.pt-fblock-label {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 4px;
+  font-size: 8.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.pt-inline-open-btn {
+  width: 100%;
+  height: 22px;
+  margin-top: 2px;
+  border-radius: 5px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.pt-inline-open-btn:hover {
+  background: var(--accent);
+  color: #ffffff;
 }

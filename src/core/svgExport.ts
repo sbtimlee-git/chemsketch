@@ -768,11 +768,12 @@ export function exportToSvgString(
       minY = Math.min(minY, ann.y1 - 16, ann.y2 - 16, (arrowData.ctrlPoint?.y ?? ann.y1) - 12);
       maxY = Math.max(maxY, ann.y1 + 16, ann.y2 + 16, (arrowData.ctrlPoint?.y ?? ann.y2) + 12);
     } else if (ann.type === 'text') {
-      const bounds = estimateMultilineTextBounds(ann.text);
+      const fs = ann.fontSize ?? 13.5;
+      const bounds = estimateMultilineTextBounds(ann.text, fs);
       minX = Math.min(minX, ann.x - bounds.width / 2);
       maxX = Math.max(maxX, ann.x + bounds.width / 2);
-      minY = Math.min(minY, ann.y - 14);
-      maxY = Math.max(maxY, ann.y - 14 + bounds.height);
+      minY = Math.min(minY, ann.y - fs);
+      maxY = Math.max(maxY, ann.y - fs + bounds.height);
     } else {
       minX = Math.min(minX, ann.x - 16);
       maxX = Math.max(maxX, ann.x + 16);
@@ -890,15 +891,16 @@ export function exportToSvgString(
         `<line x1="${ann.x.toFixed(2)}" y1="${(ann.y - 8).toFixed(2)}" x2="${ann.x.toFixed(2)}" y2="${(ann.y + 8).toFixed(2)}" stroke="${c}" stroke-width="2" stroke-linecap="round" />`
       );
     } else if (ann.type === 'text') {
-      const lines = ann.text.split('\n');
+      const fs = ann.fontSize ?? 13.5;
+      const { lines, lineHeight } = estimateMultilineTextBounds(ann.text, fs);
       const tspans = lines
         .map(
           (ln, i) =>
-            `<tspan x="${ann.x.toFixed(2)}" dy="${i === 0 ? '0' : '19'}">${escapeXml(ln || ' ')}</tspan>`
+            `<tspan x="${ann.x.toFixed(2)}" dy="${i === 0 ? '0' : String(lineHeight)}">${escapeXml(ln || ' ')}</tspan>`
         )
         .join('');
       annParts.push(
-        `<text x="${ann.x.toFixed(2)}" y="${(ann.y + 5).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="600" fill="${ann.color ?? '#1e293b'}">${tspans}</text>`
+        `<text x="${ann.x.toFixed(2)}" y="${(ann.y + fs * 0.37).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="${fs.toFixed(1)}" font-weight="600" fill="${ann.color ?? '#1e293b'}">${tspans}</text>`
       );
     } else if (ann.type === 'arrow') {
       const c = ann.color ?? '#0f172a';

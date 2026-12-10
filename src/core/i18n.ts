@@ -19,6 +19,8 @@ export interface TranslationBundle {
   clean2DSingleTitle: string;
   zoomOut: string;
   zoomIn: string;
+  scaleDownSelection: string;
+  scaleUpSelection: string;
   fitToView: string;
   cpkMode: string;
   bwMode: string;
@@ -89,6 +91,7 @@ export interface TranslationBundle {
   flyoutAtoms: string;
   flyoutAtomsHeader: string;
   flyoutAtomsTitle: string;
+  periodicTableBtn: string;
   flyoutGroups: string;
   flyoutGroupsHeader: string;
   flyoutGroupsTitle: string;
@@ -120,6 +123,7 @@ export interface TranslationBundle {
   statusShortcutRight: string;
   rotateHandleTooltip: string;
   curveHandleTooltip: string;
+  resizeHandleTooltip: string;
   emptyHintTitle: string;
   emptyHintSub: string;
   inlineTextHint: string;
@@ -262,13 +266,15 @@ export const I18N: Record<Language, TranslationBundle> = {
     clean2DSingleTitle: '2D 구조 정리',
     zoomOut: '축소',
     zoomIn: '확대',
+    scaleDownSelection: '선택한 오브젝트 축소',
+    scaleUpSelection: '선택한 오브젝트 확대',
     fitToView: '화면에 맞추기',
     cpkMode: 'CPK',
     bwMode: '흑백',
     cpkToggleTitle: 'CPK 원소 색상 / 흑백 논문 모드 전환',
     colorBtn: '색상',
-    colorTitle: '선택한 원자·결합 색상 변경',
-    colorTitleDisabled: '색상을 변경할 원자나 결합을 먼저 선택하세요',
+    colorTitle: '선택한 원자·결합·주석 색상 변경',
+    colorTitleDisabled: '색상을 변경할 오브젝트를 먼저 선택하세요',
     colorPickerHeader: '선택 영역 색상',
     colorCustomLabel: '사용자 지정',
     colorReset: '기본색 복원',
@@ -320,7 +326,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     toolLassoTitle: '자유형 선택 / Lasso (Q · Shift+드래그로 추가·해제)',
     toolEraseTitle: '지우개 — 클릭 또는 드래그 삭제 (E / 우클릭 토글)',
     toolTextTitle: '텍스트 / 화학식 입력·수정 (T)',
-    toolArrowTitle: '화살표 — 클릭/드래그 배치, 곡선 화살표는 중간 버튼으로 곡률 조절',
+    toolArrowTitle: '화살표 — 드래그 배치, 선택 시 크기·곡률 조절 가능',
     toolPlusTitle: '반응 플러스 (+)',
     flyoutBonds: '결합',
     flyoutBondsHeader: '결합 도구 (Bonds)',
@@ -329,8 +335,9 @@ export const I18N: Record<Language, TranslationBundle> = {
     flyoutSymbolsHeader: '부호 / 전하 / 라디칼',
     flyoutSymbolsTitle: '부호 — 커서를 올리면 플라이아웃, 클릭하면 이 항목 펼치기',
     flyoutAtoms: '원자',
-    flyoutAtomsHeader: '원자 선택 (Atoms)',
-    flyoutAtomsTitle: '원자 — 커서를 올리면 플라이아웃, 클릭하면 이 항목 펼치기',
+    flyoutAtomsHeader: '주기율표 (Periodic Table · 118 원소)',
+    flyoutAtomsTitle: '원자 — 커서를 올리면 주기율표(118 원소), 클릭하면 빠른 원소 펼치기',
+    periodicTableBtn: '주기율표 (118)',
     flyoutGroups: '작용기',
     flyoutGroupsHeader: '작용기 (Functional Groups)',
     flyoutGroupsTitle: '작용기 — 커서를 올리면 플라이아웃, 클릭하면 이 항목 펼치기',
@@ -360,6 +367,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     statusShortcutRight: '우클릭: 지우개↔단일결합 · Shift+드래그: 선택 추가/해제 · Ctrl+C/V',
     rotateHandleTooltip: '드래그하여 선택 영역 회전 (Shift: 15° 스냅)',
     curveHandleTooltip: '드래그하여 화살표 곡률 조절',
+    resizeHandleTooltip: '드래그하여 선택 영역 크기 조절 (Shift: 비율 유지)',
     emptyHintTitle: '캔버스를 클릭하거나 드래그하여 구조를 그리세요',
     emptyHintSub: '결합선·고리 클릭 후 드래그로 각도 조절 · 우클릭: 지우개↔단일결합 · 지우개 드래그 연속 삭제',
     inlineTextHint: 'Enter: 줄바꿈 · Esc / 바깥 클릭: 완료',
@@ -520,13 +528,15 @@ export const I18N: Record<Language, TranslationBundle> = {
     clean2DSingleTitle: 'Clean 2D structure layout',
     zoomOut: 'Zoom out',
     zoomIn: 'Zoom in',
+    scaleDownSelection: 'Scale down selected objects',
+    scaleUpSelection: 'Scale up selected objects',
     fitToView: 'Fit to screen',
     cpkMode: 'CPK',
     bwMode: 'B&W',
     cpkToggleTitle: 'Toggle CPK element colors / Monochrome publication mode',
     colorBtn: 'Color',
-    colorTitle: 'Change color of selected atoms & bonds',
-    colorTitleDisabled: 'Select atoms or bonds first to change their color',
+    colorTitle: 'Change color of selected objects',
+    colorTitleDisabled: 'Select atoms, bonds, or annotations first to change color',
     colorPickerHeader: 'Selection Color',
     colorCustomLabel: 'Custom',
     colorReset: 'Reset Default',
@@ -578,7 +588,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     toolLassoTitle: 'Freehand Lasso Select (Q · Shift+drag to add/toggle)',
     toolEraseTitle: 'Eraser — click or drag to sweep-erase (E / Right-click)',
     toolTextTitle: 'Text / Formula Edit (T)',
-    toolArrowTitle: 'Arrow — drag to place; drag curved midpoint handle to adjust curvature',
+    toolArrowTitle: 'Arrow — drag to place; select arrow to resize or bend curvature',
     toolPlusTitle: 'Reaction Plus (+)',
     flyoutBonds: 'Bonds',
     flyoutBondsHeader: 'Bond Tools',
@@ -587,8 +597,9 @@ export const I18N: Record<Language, TranslationBundle> = {
     flyoutSymbolsHeader: 'Charges, Radicals & Marks',
     flyoutSymbolsTitle: 'Symbols — hover for flyout, click to expand inline',
     flyoutAtoms: 'Atoms',
-    flyoutAtomsHeader: 'Select Atom',
-    flyoutAtomsTitle: 'Atoms — hover for flyout, click to expand inline',
+    flyoutAtomsHeader: 'Periodic Table (All 118 Elements)',
+    flyoutAtomsTitle: 'Atoms — hover for full Periodic Table, click to expand quick elements',
+    periodicTableBtn: 'Periodic Table',
     flyoutGroups: 'Groups',
     flyoutGroupsHeader: 'Functional Groups',
     flyoutGroupsTitle: 'Functional Groups — hover for flyout, click to expand inline',
@@ -618,6 +629,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     statusShortcutRight: 'Right-click: Eraser↔Bond · Shift+Drag: Toggle select · Ctrl+C/V',
     rotateHandleTooltip: 'Drag to rotate selection (Shift: 15° snap)',
     curveHandleTooltip: 'Drag to adjust arrow curvature',
+    resizeHandleTooltip: 'Drag to resize selection (Shift: lock aspect ratio)',
     emptyHintTitle: 'Click or drag on the canvas to draw a structure',
     emptyHintSub: 'Click-drag bonds/rings to rotate · Right-click: Eraser↔Single Bond · Drag-erase supported',
     inlineTextHint: 'Enter: new line · Esc / click outside: done',

@@ -111,27 +111,32 @@ export function findNearestBond(
   return best;
 }
 
-export function estimateAnnotationTextWidth(text: string): number {
+export function estimateAnnotationTextWidth(text: string, fontSize = 13.5): number {
+  const scale = fontSize / 13.5;
   let w = 0;
   for (const ch of text) {
-    // Wide CJK / Hangul characters render ~13.5px at 13.5px font size
-    if (ch.charCodeAt(0) > 0x2e7f) w += 13.5;
-    else if (ch >= 'A' && ch <= 'Z') w += 9.2;
-    else w += 8.0;
+    // Wide CJK / Hangul characters render ~14.6px at 13.5px bold font size
+    if (ch.charCodeAt(0) > 0x2e7f) w += 14.8 * scale;
+    else if (ch >= 'A' && ch <= 'Z') w += 9.5 * scale;
+    else if (ch === ' ') w += 4.6 * scale;
+    else w += 8.2 * scale;
   }
-  return Math.max(32, w + 14);
+  return Math.max(36 * scale, w + 16 * scale);
 }
 
-export function estimateMultilineTextBounds(text: string): { width: number; height: number; lines: string[]; lineHeight: number } {
+export function estimateMultilineTextBounds(
+  text: string,
+  fontSize = 13.5
+): { width: number; height: number; lines: string[]; lineHeight: number } {
   const lines = text.split('\n');
-  const lineHeight = 19;
-  let maxW = 32;
+  const lineHeight = Math.round((fontSize / 13.5) * 19);
+  let maxW = 36 * (fontSize / 13.5);
   for (const ln of lines) {
-    maxW = Math.max(maxW, estimateAnnotationTextWidth(ln));
+    maxW = Math.max(maxW, estimateAnnotationTextWidth(ln, fontSize));
   }
   return {
     width: maxW,
-    height: Math.max(22, lines.length * lineHeight + 6),
+    height: Math.max(lineHeight + 4, lines.length * lineHeight + 6),
     lines,
     lineHeight,
   };
@@ -170,8 +175,9 @@ export function findNearestAnnotation(
     if (ann.type === 'plus') {
       if (dist(p, { x: ann.x, y: ann.y }) <= 16) return ann;
     } else if (ann.type === 'text') {
-      const { width, height } = estimateMultilineTextBounds(ann.text);
-      const topY = ann.y - 14;
+      const fs = ann.fontSize ?? 13.5;
+      const { width, height } = estimateMultilineTextBounds(ann.text, fs);
+      const topY = ann.y - fs;
       const bottomY = topY + height + 6;
       if (Math.abs(p.x - ann.x) <= width / 2 + 10 && p.y >= topY - 4 && p.y <= bottomY) {
         return ann;

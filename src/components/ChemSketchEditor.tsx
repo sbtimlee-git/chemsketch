@@ -34,8 +34,9 @@ import { expandSuperatoms } from '../core/chemistry';
 import {
   applySelectionColor,
   cloneSelection,
-  flipAtoms,
-  rotateAtoms,
+  flipSelection,
+  rotateSelection,
+  scaleSelection,
 } from '../core/graphOps';
 import { I18N } from '../core/i18n';
 import { fromCdxml, toMolfile, toSdf } from '../core/molfile';
@@ -141,6 +142,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   const [viewport, setViewport] = useState<ViewportState>({ panX: 0, panY: 0, zoom: 1 });
   const [selectedAtomIds, setSelectedAtomIds] = useState<Set<string>>(new Set());
   const [selectedBondIds, setSelectedBondIds] = useState<Set<string>>(new Set());
+  const [selectedAnnIds, setSelectedAnnIds] = useState<Set<string>>(new Set());
 
   const [showImport, setShowImport] = useState(false);
   const [showExport, setShowExport] = useState(false);
@@ -274,6 +276,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
       commitGraph(nextGraph);
       setSelectedAtomIds(pastedAtomIds);
       setSelectedBondIds(pastedBondIds);
+      setSelectedAnnIds(new Set());
       setActiveTool('select');
       showToast(toastMsg ?? t.toastAdded(incoming.name || 'Molecule'));
     },
@@ -781,6 +784,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   useEffect(() => {
     const validAtoms = new Set(graph.atoms.map((a) => a.id));
     const validBonds = new Set(graph.bonds.map((b) => b.id));
+    const validAnns = new Set((graph.annotations ?? []).map((n) => n.id));
     setSelectedAtomIds((prev) => {
       if (prev.size === 0) return prev;
       const filtered = new Set([...prev].filter((id) => validAtoms.has(id)));
@@ -791,30 +795,69 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
       const filtered = new Set([...prev].filter((id) => validBonds.has(id)));
       return filtered.size === prev.size ? prev : filtered;
     });
+    setSelectedAnnIds((prev) => {
+      if (prev.size === 0) return prev;
+      const filtered = new Set([...prev].filter((id) => validAnns.has(id)));
+      return filtered.size === prev.size ? prev : filtered;
+    });
   }, [graph]);
 
-  const handleSelectionChange = useCallback((atoms: Set<string>, bonds: Set<string>) => {
-    setSelectedAtomIds(atoms);
-    setSelectedBondIds(bonds);
-  }, []);
+  const handleSelectionChange = useCallback(
+    (atoms: Set<string>, bonds: Set<string>, anns?: Set<string>) => {
+      setSelectedAtomIds(atoms);
+      setSelectedBondIds(bonds);
+      setSelectedAnnIds(anns ?? new Set());
+    },
+    []
+  );
 
-  const getTransformTargetIds = () =>
-    selectedAtomIds.size >= 2 ? selectedAtomIds : new Set(graph.atoms.map((a) => a.id));
+  const hasRotatableSelection = selectedAtomIds.size >= 2 || selectedAnnIds.size >= 1;
+  const hasResizableSelection = selectedAtomIds.size >= 2 || selectedAnnIds.size >= 1;
+  const hasColorableSelection =
+    selectedAtomIds.size > 0 || selectedBondIds.size > 0 || selectedAnnIds.size > 0;
+  const hasAnyContent = graph.atoms.length > 0 || (graph.annotations?.length ?? 0) > 0;
+
+  const getTransformTargets = () => {
+    if (hasRotatableSelection) {
+      return { atomIds: selectedAtomIds, annIds: selectedAnnIds };
+    }
+    return {
+      atomIds: new Set(graph.atoms.map((a) => a.id)),
+      annIds: new Set((graph.annotations ?? []).map((n) => n.id)),
+    };
+  };
 
   const handleRotateDegrees = (deg: number) => {
-    if (graph.atoms.length < 2) return;
-    commitGraph(rotateAtoms(graph, getTransformTargetIds(), (deg * Math.PI) / 180));
+    if (graph.atoms.length < 2 && (graph.annotations?.length ?? 0) === 0) return;
+    const { atomIds, annIds } = getTransformTargets();
+    commitGraph(rotateSelection(graph, atomIds, annIds, (deg * Math.PI) / 180));
   };
 
   const handleFlip = (axis: 'horizontal' | 'vertical') => {
-    if (graph.atoms.length < 2) return;
-    commitGraph(flipAtoms(graph, getTransformTargetIds(), axis));
+    if (graph.atoms.length < 2 && (graph.annotations?.length ?? 0) === 0) return;
+    const { atomIds, annIds } = getTransformTargets();
+    commitGraph(flipSelection(graph, atomIds, annIds, axis));
+  };
+
+  const handleScaleOrZoom = (direction: 'in' | 'out') => {
+    if (hasResizableSelection) {
+      const factor = direction === 'in' ? 1.15 : 1 / 1.15;
+      commitGraph(scaleSelection(graph, selectedAtomIds, selectedAnnIds, factor, factor));
+      return;
+    }
+    setViewport((v) => ({
+      ...v,
+      zoom:
+        direction === 'in'
+          ? Math.min(3.5, v.zoom * 1.15)
+          : Math.max(0.35, v.zoom / 1.15),
+    }));
   };
 
   const handleApplyColor = (color: string | undefined) => {
-    if (selectedAtomIds.size === 0 && selectedBondIds.size === 0) return;
+    if (!hasColorableSelection) return;
     if (color) setActiveSwatchColor(color);
-    commitGraph(applySelectionColor(graph, selectedAtomIds, selectedBondIds, color));
+    commitGraph(applySelectionColor(graph, selectedAtomIds, selectedBondIds, color, selectedAnnIds));
     showToast(color ? t.toastColorApplied : t.toastColorReset);
     setShowColorMenu(false);
   };
@@ -851,13 +894,11 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     commitGraph({ atoms: [], bonds: [], annotations: [], name: 'Untitled' });
     setSelectedAtomIds(new Set());
     setSelectedBondIds(new Set());
+    setSelectedAnnIds(new Set());
     setViewport({ panX: 0, panY: 0, zoom: 1 });
   };
 
   const hasSuperatoms = useMemo(() => graph.atoms.some((a) => Boolean(a.superatom)), [graph.atoms]);
-  const hasRotatableSelection = selectedAtomIds.size >= 2;
-  const hasColorableSelection = selectedAtomIds.size > 0 || selectedBondIds.size > 0;
-  const hasAnyContent = graph.atoms.length > 0 || (graph.annotations?.length ?? 0) > 0;
 
   return (
     <div className={`chemsketch-root ${isEmbedded ? 'is-embedded' : ''}`}>
@@ -899,7 +940,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
               type="button"
               className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
               onClick={() => handleRotateDegrees(-30)}
-              disabled={graph.atoms.length < 2}
+              disabled={graph.atoms.length < 2 && (graph.annotations?.length ?? 0) === 0}
               title={hasRotatableSelection ? t.rotateCcwSelection : t.rotateCcwAll}
             >
               <RotateCcw size={14} />
@@ -908,7 +949,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
               type="button"
               className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
               onClick={() => handleRotateDegrees(30)}
-              disabled={graph.atoms.length < 2}
+              disabled={graph.atoms.length < 2 && (graph.annotations?.length ?? 0) === 0}
               title={hasRotatableSelection ? t.rotateCwSelection : t.rotateCwAll}
             >
               <RotateCw size={14} />
@@ -917,7 +958,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
               type="button"
               className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
               onClick={() => handleFlip('horizontal')}
-              disabled={graph.atoms.length < 2}
+              disabled={graph.atoms.length < 2 && (graph.annotations?.length ?? 0) === 0}
               title={t.flipHorizontalTitle}
             >
               <FlipHorizontal2 size={14} />
@@ -926,7 +967,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
               type="button"
               className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
               onClick={() => handleFlip('vertical')}
-              disabled={graph.atoms.length < 2}
+              disabled={graph.atoms.length < 2 && (graph.annotations?.length ?? 0) === 0}
               title={t.flipVerticalTitle}
             >
               <FlipVertical2 size={14} />
@@ -953,18 +994,20 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           <div className="btn-group">
             <button
               type="button"
-              className="tool-chip"
-              onClick={() => setViewport((v) => ({ ...v, zoom: Math.max(0.35, v.zoom / 1.15) }))}
-              title={t.zoomOut}
+              data-scale-zoom-out
+              className={`tool-chip ${hasResizableSelection ? 'active-soft' : ''}`}
+              onClick={() => handleScaleOrZoom('out')}
+              title={hasResizableSelection ? t.scaleDownSelection : t.zoomOut}
             >
               <ZoomOut size={14} />
             </button>
             <span className="zoom-label">{Math.round(viewport.zoom * 100)}%</span>
             <button
               type="button"
-              className="tool-chip"
-              onClick={() => setViewport((v) => ({ ...v, zoom: Math.min(3.5, v.zoom * 1.15) }))}
-              title={t.zoomIn}
+              data-scale-zoom-in
+              className={`tool-chip ${hasResizableSelection ? 'active-soft' : ''}`}
+              onClick={() => handleScaleOrZoom('in')}
+              title={hasResizableSelection ? t.scaleUpSelection : t.zoomIn}
             >
               <ZoomIn size={14} />
             </button>
@@ -1256,6 +1299,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             viewport={viewport}
             selectedAtomIds={selectedAtomIds}
             selectedBondIds={selectedBondIds}
+            selectedAnnIds={selectedAnnIds}
             onSelectionChange={handleSelectionChange}
             onViewportChange={setViewport}
             onToolChange={handleSetTool}
@@ -1279,6 +1323,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           onSelectComponent={(atomIds, bondIds) => {
             setSelectedAtomIds(new Set(atomIds));
             setSelectedBondIds(new Set(bondIds));
+            setSelectedAnnIds(new Set());
             handleSetTool('select');
           }}
         />

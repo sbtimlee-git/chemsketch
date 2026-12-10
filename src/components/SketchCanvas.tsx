@@ -33,20 +33,21 @@ import {
   cycleOrSetBond,
   deleteAnnotation,
   deleteAtomsAndBonds,
+  deleteSelection,
   deriveSelectedBonds,
   eraseAlongSegment,
   eraseAtomSmart,
   expandSingleSuperatom,
-  getSelectionCentroid,
+  getCombinedSelectionCentroid,
   mergeSelectionToggle,
   nextId,
-  rotateAtoms,
+  rotateSelection,
+  scaleSelection,
   setAtomElement,
   setAtomSuperatom,
   toggleAtomChiralMark,
   toggleAtomRadical,
-  translateAnnotation,
-  translateAtoms,
+  translateSelection,
   updateAnnotation,
 } from '../core/graphOps';
 import { FUNCTIONAL_GROUPS } from '../core/functionalGroups';
@@ -95,7 +96,8 @@ interface SketchCanvasProps {
   viewport: ViewportState;
   selectedAtomIds: Set<string>;
   selectedBondIds: Set<string>;
-  onSelectionChange: (atoms: Set<string>, bonds: Set<string>) => void;
+  selectedAnnIds: Set<string>;
+  onSelectionChange: (atoms: Set<string>, bonds: Set<string>, anns?: Set<string>) => void;
   onViewportChange: (vp: ViewportState) => void;
   onToolChange: (tool: ToolType) => void;
   onCommitGraph: (next: MoleculeGraph) => void;
@@ -149,23 +151,31 @@ interface CurveDragState {
   moved: boolean;
 }
 
+type ResizeHandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+
+interface ResizeDragState {
+  dir: ResizeHandleDir;
+  baseGraph: MoleculeGraph;
+  atomIds: Set<string>;
+  annIds: Set<string>;
+  origBox: { minX: number; maxX: number; minY: number; maxY: number };
+  anchor: Point;
+  startWorld: Point;
+  moved: boolean;
+}
+
 interface MoveDragState {
   startWorld: Point;
   baseGraph: MoleculeGraph;
   movingAtomIds: Set<string>;
-  moved: boolean;
-}
-
-interface MoveAnnState {
-  annId: string;
-  startWorld: Point;
-  baseGraph: MoleculeGraph;
+  movingAnnIds: Set<string>;
   moved: boolean;
 }
 
 interface RotateDragState {
   baseGraph: MoleculeGraph;
   rotatingAtomIds: Set<string>;
+  rotatingAnnIds: Set<string>;
   pivot: Point;
   startPointerAngle: number;
   currentDeltaRad: number;
@@ -257,6 +267,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   viewport,
   selectedAtomIds,
   selectedBondIds,
+  selectedAnnIds,
   onSelectionChange,
   onViewportChange,
   onToolChange,
@@ -279,8 +290,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const [chainDrag, setChainDrag] = useState<ChainDragState | null>(null);
   const [arrowDrag, setArrowDrag] = useState<ArrowDragState | null>(null);
   const [curveDrag, setCurveDrag] = useState<CurveDragState | null>(null);
+  const [resizeDrag, setResizeDrag] = useState<ResizeDragState | null>(null);
   const [moveDrag, setMoveDrag] = useState<MoveDragState | null>(null);
-  const [moveAnn, setMoveAnn] = useState<MoveAnnState | null>(null);
   const [rotateDrag, setRotateDrag] = useState<RotateDragState | null>(null);
   const [liveGraphOverride, setLiveGraphOverride] = useState<MoleculeGraph | null>(null);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
@@ -312,12 +323,13 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const ringCentroids = useMemo(() => findBondRingCentroids(displayGraph), [displayGraph]);
 
   const selectionBox = useMemo(() => {
-    if (selectedAtomIds.size < 2) return null;
+    if (selectedAtomIds.size < 2 && selectedAnnIds.size === 0) return null;
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
     let count = 0;
+
     for (const a of displayGraph.atoms) {
       if (!selectedAtomIds.has(a.id)) continue;
       minX = Math.min(minX, a.x);
@@ -326,16 +338,60 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       maxY = Math.max(maxY, a.y);
       count++;
     }
-    if (count < 2) return null;
-    const pad = 18;
-    const x = minX - pad;
-    const y = minY - pad;
-    const width = maxX - minX + pad * 2;
-    const height = maxY - minY + pad * 2;
+    for (const ann of displayGraph.annotations ?? []) {
+      if (!selectedAnnIds.has(ann.id)) continue;
+      count++;
+      if (ann.type === 'arrow') {
+        minX = Math.min(minX, ann.x1, ann.x2);
+        maxX = Math.max(maxX, ann.x1, ann.x2);
+        minY = Math.min(minY, ann.y1, ann.y2);
+        maxY = Math.max(maxY, ann.y1, ann.y2);
+        if (ann.style === 'curved' || ann.style === 'curved-half') {
+          const ad = computeArrowRenderData(ann.x1, ann.y1, ann.x2, ann.y2, ann.style, ann.curveOffset);
+          minX = Math.min(minX, ad.labelX);
+          maxX = Math.max(maxX, ad.labelX);
+          minY = Math.min(minY, ad.labelY);
+          maxY = Math.max(maxY, ad.labelY);
+        }
+      } else if (ann.type === 'text') {
+        const fs = ann.fontSize ?? 13.5;
+        const b = estimateMultilineTextBounds(ann.text, fs);
+        minX = Math.min(minX, ann.x - b.width / 2);
+        maxX = Math.max(maxX, ann.x + b.width / 2);
+        minY = Math.min(minY, ann.y - fs);
+        maxY = Math.max(maxY, ann.y - fs + b.height);
+      } else {
+        minX = Math.min(minX, ann.x - 10);
+        maxX = Math.max(maxX, ann.x + 10);
+        minY = Math.min(minY, ann.y - 10);
+        maxY = Math.max(maxY, ann.y + 10);
+      }
+    }
+
+    if (count === 0) return null;
+    if (selectedAnnIds.size === 0 && count < 2) return null;
+
+    const pad = 16;
+    const rawW = maxX - minX;
+    const rawH = maxY - minY;
+    const width = Math.max(36, rawW + pad * 2);
+    const height = Math.max(28, rawH + pad * 2);
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const x = cx - width / 2;
+    const y = cy - height / 2;
     const handleX = x + width / 2;
     const handleY = y - 24;
-    return { x, y, width, height, handleX, handleY };
-  }, [displayGraph.atoms, selectedAtomIds]);
+    return {
+      x,
+      y,
+      width,
+      height,
+      handleX,
+      handleY,
+      contentBox: { minX, maxX, minY, maxY },
+    };
+  }, [displayGraph.atoms, displayGraph.annotations, selectedAtomIds, selectedAnnIds]);
 
   const isCursorInSelectionBox = useMemo(() => {
     if (!selectionBox || !cursorWorld) return false;
@@ -377,11 +433,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
-        if (graph.atoms.length > 0) {
+        if (graph.atoms.length > 0 || (graph.annotations?.length ?? 0) > 0) {
           e.preventDefault();
           onSelectionChange(
             new Set(graph.atoms.map((a) => a.id)),
-            new Set(graph.bonds.map((b) => b.id))
+            new Set(graph.bonds.map((b) => b.id)),
+            new Set((graph.annotations ?? []).map((n) => n.id))
           );
           onToolChange('select');
         }
@@ -389,15 +446,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       }
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedAtomIds.size === 1 && selectedBondIds.size === 0) {
+        if (selectedAtomIds.size === 1 && selectedBondIds.size === 0 && selectedAnnIds.size === 0) {
           e.preventDefault();
           const [onlyId] = [...selectedAtomIds];
           onCommitGraph(eraseAtomSmart(graph, onlyId));
-          onSelectionChange(new Set(), new Set());
-        } else if (selectedAtomIds.size > 0 || selectedBondIds.size > 0) {
+          onSelectionChange(new Set(), new Set(), new Set());
+        } else if (selectedAtomIds.size > 0 || selectedBondIds.size > 0 || selectedAnnIds.size > 0) {
           e.preventDefault();
-          onCommitGraph(deleteAtomsAndBonds(graph, selectedAtomIds, selectedBondIds));
-          onSelectionChange(new Set(), new Set());
+          onCommitGraph(deleteSelection(graph, selectedAtomIds, selectedBondIds, selectedAnnIds));
+          onSelectionChange(new Set(), new Set(), new Set());
         } else if (hoveredAtomId) {
           e.preventDefault();
           onCommitGraph(eraseAtomSmart(graph, hoveredAtomId));
@@ -414,7 +471,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       }
 
       if (e.key === 'Escape') {
-        onSelectionChange(new Set(), new Set());
+        onSelectionChange(new Set(), new Set(), new Set());
         setBondDrag(null);
         setRingDrag(null);
         eraseDragRef.current = null;
@@ -422,10 +479,10 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         setChainDrag(null);
         setArrowDrag(null);
         setCurveDrag(null);
+        setResizeDrag(null);
         setMarquee(null);
         setLasso(null);
         setRotateDrag(null);
-        setMoveAnn(null);
         setAnnEditor(null);
         setLiveGraphOverride(null);
         return;
@@ -459,6 +516,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     hoveredAnnId,
     selectedAtomIds,
     selectedBondIds,
+    selectedAnnIds,
     onCommitGraph,
     onSelectionChange,
     onToolChange,
@@ -493,10 +551,10 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     setChainDrag(null);
     setArrowDrag(null);
     setCurveDrag(null);
+    setResizeDrag(null);
     setMarquee(null);
     setLasso(null);
     setRotateDrag(null);
-    setMoveAnn(null);
     setLiveGraphOverride(null);
     onToolChange(activeTool === 'erase' ? 'bond-single' : 'erase');
   };
@@ -520,17 +578,42 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     });
   };
 
+  const handleResizeHandlePointerDown = (
+    dir: ResizeHandleDir,
+    e: React.PointerEvent<SVGGElement>
+  ) => {
+    if (e.button !== 0 || !selectionBox) return;
+    e.stopPropagation();
+    e.preventDefault();
+    svgRef.current?.setPointerCapture(e.pointerId);
+    const { minX, maxX, minY, maxY } = selectionBox.contentBox;
+    const anchorX = dir.includes('e') ? minX : dir.includes('w') ? maxX : (minX + maxX) / 2;
+    const anchorY = dir.includes('s') ? minY : dir.includes('n') ? maxY : (minY + maxY) / 2;
+    const worldPt = clientToWorld(e.clientX, e.clientY);
+    setResizeDrag({
+      dir,
+      baseGraph: displayGraph,
+      atomIds: new Set(selectedAtomIds),
+      annIds: new Set(selectedAnnIds),
+      origBox: { minX, maxX, minY, maxY },
+      anchor: { x: anchorX, y: anchorY },
+      startWorld: worldPt,
+      moved: false,
+    });
+  };
+
   const handleRotateHandlePointerDown = (e: React.PointerEvent<SVGGElement>) => {
-    if (e.button !== 0 || selectedAtomIds.size < 2) return;
+    if (e.button !== 0 || (selectedAtomIds.size < 2 && selectedAnnIds.size === 0)) return;
     e.stopPropagation();
     svgRef.current?.setPointerCapture(e.pointerId);
-    const pivot = getSelectionCentroid(displayGraph, selectedAtomIds);
+    const pivot = getCombinedSelectionCentroid(displayGraph, selectedAtomIds, selectedAnnIds);
     if (!pivot) return;
     const worldPt = clientToWorld(e.clientX, e.clientY);
     const startAngle = Math.atan2(worldPt.y - pivot.y, worldPt.x - pivot.x);
     setRotateDrag({
       baseGraph: displayGraph,
       rotatingAtomIds: new Set(selectedAtomIds),
+      rotatingAnnIds: new Set(selectedAnnIds),
       pivot,
       startPointerAngle: startAngle,
       currentDeltaRad: 0,
@@ -825,12 +908,13 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         worldPt.y >= selectionBox.y &&
         worldPt.y <= selectionBox.y + selectionBox.height;
 
-      // Clicking anywhere inside the selected bounding box drags the ENTIRE selected region!
+      // Clicking anywhere inside the selected bounding box drags the ENTIRE selected region (atoms + annotations)!
       if (insideSelectionBox && !e.shiftKey) {
         setMoveDrag({
           startWorld: worldPt,
           baseGraph: displayGraph,
           movingAtomIds: new Set(selectedAtomIds),
+          movingAnnIds: new Set(selectedAnnIds),
           moved: false,
         });
         return;
@@ -841,17 +925,20 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           const nextSel = new Set(selectedAtomIds);
           if (nextSel.has(hitAtom.id)) nextSel.delete(hitAtom.id);
           else nextSel.add(hitAtom.id);
-          onSelectionChange(nextSel, deriveSelectedBonds(displayGraph, nextSel));
+          onSelectionChange(nextSel, deriveSelectedBonds(displayGraph, nextSel), new Set(selectedAnnIds));
         } else {
           let nextSel = new Set(selectedAtomIds);
+          let nextAnns = new Set(selectedAnnIds);
           if (!nextSel.has(hitAtom.id)) {
             nextSel = new Set([hitAtom.id]);
-            onSelectionChange(nextSel, new Set());
+            nextAnns = new Set();
+            onSelectionChange(nextSel, new Set(), nextAnns);
           }
           setMoveDrag({
             startWorld: worldPt,
             baseGraph: displayGraph,
             movingAtomIds: nextSel,
+            movingAnnIds: nextAnns,
             moved: false,
           });
         }
@@ -870,37 +957,54 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                 nextAtoms.delete(endId);
               }
             }
-            onSelectionChange(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms));
+            onSelectionChange(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms), new Set(selectedAnnIds));
           } else {
             nextAtoms.add(hitBond.from);
             nextAtoms.add(hitBond.to);
-            onSelectionChange(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms));
+            onSelectionChange(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms), new Set(selectedAnnIds));
           }
         } else {
-          const nextAtoms = selectedBondIds.has(hitBond.id)
+          const alreadyInSel = selectedBondIds.has(hitBond.id);
+          const nextAtoms = alreadyInSel
             ? new Set(selectedAtomIds)
             : new Set([hitBond.from, hitBond.to]);
-          if (!selectedBondIds.has(hitBond.id)) {
-            onSelectionChange(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms));
+          const nextAnns = alreadyInSel ? new Set(selectedAnnIds) : new Set<string>();
+          if (!alreadyInSel) {
+            onSelectionChange(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms), nextAnns);
           }
           setMoveDrag({
             startWorld: worldPt,
             baseGraph: displayGraph,
             movingAtomIds: nextAtoms,
+            movingAnnIds: nextAnns,
             moved: false,
           });
         }
       } else if (hitAnn) {
-        onSelectionChange(new Set(), new Set());
-        setMoveAnn({
-          annId: hitAnn.id,
-          startWorld: worldPt,
-          baseGraph: displayGraph,
-          moved: false,
-        });
+        if (e.shiftKey) {
+          const nextAnns = new Set(selectedAnnIds);
+          if (nextAnns.has(hitAnn.id)) nextAnns.delete(hitAnn.id);
+          else nextAnns.add(hitAnn.id);
+          onSelectionChange(new Set(selectedAtomIds), new Set(selectedBondIds), nextAnns);
+        } else {
+          const alreadySelected = selectedAnnIds.has(hitAnn.id);
+          const nextAtoms = alreadySelected ? new Set(selectedAtomIds) : new Set<string>();
+          const nextBonds = alreadySelected ? new Set(selectedBondIds) : new Set<string>();
+          const nextAnns = alreadySelected ? new Set(selectedAnnIds) : new Set([hitAnn.id]);
+          if (!alreadySelected) {
+            onSelectionChange(nextAtoms, nextBonds, nextAnns);
+          }
+          setMoveDrag({
+            startWorld: worldPt,
+            baseGraph: displayGraph,
+            movingAtomIds: nextAtoms,
+            movingAnnIds: nextAnns,
+            moved: false,
+          });
+        }
       } else {
         if (!e.shiftKey) {
-          onSelectionChange(new Set(), new Set());
+          onSelectionChange(new Set(), new Set(), new Set());
         }
         if (activeTool === 'lasso') {
           setLasso({ points: [worldPt], shiftToggle: e.shiftKey });
@@ -975,6 +1079,44 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
+    if (resizeDrag) {
+      const origW = Math.max(18, resizeDrag.origBox.maxX - resizeDrag.origBox.minX);
+      const origH = Math.max(18, resizeDrag.origBox.maxY - resizeDrag.origBox.minY);
+      const dx = worldPt.x - resizeDrag.startWorld.x;
+      const dy = worldPt.y - resizeDrag.startWorld.y;
+
+      let sx = 1;
+      let sy = 1;
+      if (resizeDrag.dir.includes('e')) sx = (origW + dx) / origW;
+      else if (resizeDrag.dir.includes('w')) sx = (origW - dx) / origW;
+
+      if (resizeDrag.dir.includes('s')) sy = (origH + dy) / origH;
+      else if (resizeDrag.dir.includes('n')) sy = (origH - dy) / origH;
+
+      sx = Math.max(0.2, Math.min(6, sx));
+      sy = Math.max(0.2, Math.min(6, sy));
+
+      const isCorner = resizeDrag.dir.length === 2;
+      if (isCorner && e.shiftKey) {
+        const uniform = (sx + sy) / 2;
+        sx = uniform;
+        sy = uniform;
+      }
+
+      setLiveGraphOverride(
+        scaleSelection(
+          resizeDrag.baseGraph,
+          resizeDrag.atomIds,
+          resizeDrag.annIds,
+          sx,
+          sy,
+          resizeDrag.anchor
+        )
+      );
+      if (!resizeDrag.moved) setResizeDrag({ ...resizeDrag, moved: true });
+      return;
+    }
+
     if (curveDrag) {
       const dx = curveDrag.x2 - curveDrag.x1;
       const dy = curveDrag.y2 - curveDrag.y1;
@@ -1014,16 +1156,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    if (moveAnn) {
-      const dx = worldPt.x - moveAnn.startWorld.x;
-      const dy = worldPt.y - moveAnn.startWorld.y;
-      if (Math.hypot(dx, dy) > 2 || moveAnn.moved) {
-        setLiveGraphOverride(translateAnnotation(moveAnn.baseGraph, moveAnn.annId, dx, dy));
-        if (!moveAnn.moved) setMoveAnn({ ...moveAnn, moved: true });
-      }
-      return;
-    }
-
     if (rotateDrag) {
       const curAngle = Math.atan2(
         worldPt.y - rotateDrag.pivot.y,
@@ -1046,7 +1178,13 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       }
 
       setLiveGraphOverride(
-        rotateAtoms(rotateDrag.baseGraph, rotateDrag.rotatingAtomIds, deltaRad, rotateDrag.pivot)
+        rotateSelection(
+          rotateDrag.baseGraph,
+          rotateDrag.rotatingAtomIds,
+          rotateDrag.rotatingAnnIds,
+          deltaRad,
+          rotateDrag.pivot
+        )
       );
       setRotateDrag({ ...rotateDrag, currentDeltaRad: deltaRad, moved: true });
       return;
@@ -1109,7 +1247,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       const dx = worldPt.x - moveDrag.startWorld.x;
       const dy = worldPt.y - moveDrag.startWorld.y;
       if (Math.hypot(dx, dy) > 2 || moveDrag.moved) {
-        setLiveGraphOverride(translateAtoms(moveDrag.baseGraph, moveDrag.movingAtomIds, dx, dy));
+        setLiveGraphOverride(
+          translateSelection(
+            moveDrag.baseGraph,
+            moveDrag.movingAtomIds,
+            moveDrag.movingAnnIds,
+            dx,
+            dy
+          )
+        );
         if (!moveDrag.moved) {
           setMoveDrag({ ...moveDrag, moved: true });
         }
@@ -1156,6 +1302,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
+    if (resizeDrag) {
+      if (resizeDrag.moved && liveGraphOverride) {
+        onCommitGraph(liveGraphOverride);
+      }
+      setLiveGraphOverride(null);
+      setResizeDrag(null);
+      return;
+    }
+
     if (curveDrag) {
       if (curveDrag.moved && liveGraphOverride) {
         onCommitGraph(liveGraphOverride);
@@ -1181,15 +1336,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         })
       );
       setArrowDrag(null);
-      return;
-    }
-
-    if (moveAnn) {
-      if (moveAnn.moved && liveGraphOverride) {
-        onCommitGraph(liveGraphOverride);
-      }
-      setLiveGraphOverride(null);
-      setMoveAnn(null);
       return;
     }
 
@@ -1295,13 +1441,38 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             draggedAtoms.add(a.id);
           }
         }
+        const draggedAnns = new Set<string>();
+        for (const ann of displayGraph.annotations ?? []) {
+          if (ann.type === 'arrow') {
+            const ad = computeArrowRenderData(ann.x1, ann.y1, ann.x2, ann.y2, ann.style ?? 'straight', ann.curveOffset);
+            const pts = [
+              { x: ann.x1, y: ann.y1 },
+              { x: ann.x2, y: ann.y2 },
+              { x: ad.labelX, y: ad.labelY },
+            ];
+            if (pts.some((pt) => pt.x >= minX && pt.x <= maxX && pt.y >= minY && pt.y <= maxY)) {
+              draggedAnns.add(ann.id);
+            }
+          } else if (ann.x >= minX && ann.x <= maxX && ann.y >= minY && ann.y <= maxY) {
+            draggedAnns.add(ann.id);
+          }
+        }
         const { atoms, bonds } = mergeSelectionToggle(
           selectedAtomIds,
           draggedAtoms,
           marquee.shiftToggle,
           displayGraph
         );
-        onSelectionChange(atoms, bonds);
+        const nextAnns = marquee.shiftToggle ? new Set(selectedAnnIds) : new Set<string>();
+        if (marquee.shiftToggle) {
+          for (const nid of draggedAnns) {
+            if (nextAnns.has(nid)) nextAnns.delete(nid);
+            else nextAnns.add(nid);
+          }
+        } else {
+          for (const nid of draggedAnns) nextAnns.add(nid);
+        }
+        onSelectionChange(atoms, bonds, nextAnns);
       }
       setMarquee(null);
       return;
@@ -1315,13 +1486,38 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             draggedAtoms.add(a.id);
           }
         }
+        const draggedAnns = new Set<string>();
+        for (const ann of displayGraph.annotations ?? []) {
+          if (ann.type === 'arrow') {
+            const ad = computeArrowRenderData(ann.x1, ann.y1, ann.x2, ann.y2, ann.style ?? 'straight', ann.curveOffset);
+            const pts = [
+              { x: ann.x1, y: ann.y1 },
+              { x: ann.x2, y: ann.y2 },
+              { x: ad.labelX, y: ad.labelY },
+            ];
+            if (pts.some((pt) => isPointInPolygon(pt, lasso.points))) {
+              draggedAnns.add(ann.id);
+            }
+          } else if (isPointInPolygon({ x: ann.x, y: ann.y }, lasso.points)) {
+            draggedAnns.add(ann.id);
+          }
+        }
         const { atoms, bonds } = mergeSelectionToggle(
           selectedAtomIds,
           draggedAtoms,
           lasso.shiftToggle,
           displayGraph
         );
-        onSelectionChange(atoms, bonds);
+        const nextAnns = lasso.shiftToggle ? new Set(selectedAnnIds) : new Set<string>();
+        if (lasso.shiftToggle) {
+          for (const nid of draggedAnns) {
+            if (nextAnns.has(nid)) nextAnns.delete(nid);
+            else nextAnns.add(nid);
+          }
+        } else {
+          for (const nid of draggedAnns) nextAnns.add(nid);
+        }
+        onSelectionChange(atoms, bonds, nextAnns);
       }
       setLasso(null);
     }
@@ -1371,6 +1567,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     e.preventDefault();
+    // When objects are selected, scroll wheel resizes ONLY the selected objects!
+    if (selectedAtomIds.size >= 2 || selectedAnnIds.size >= 1) {
+      const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
+      onCommitGraph(scaleSelection(displayGraph, selectedAtomIds, selectedAnnIds, factor, factor));
+      return;
+    }
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect) return;
     const factor = e.deltaY < 0 ? 1.1 : 0.91;
@@ -1488,12 +1690,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
   const renderAnnotation = (ann: CanvasAnnotation) => {
     const isHov = hoveredAnnId === ann.id;
+    const isSelAnn = selectedAnnIds.has(ann.id);
     const hColor = activeTool === 'erase' ? '#ef4444' : '#2563eb';
     if (ann.type === 'plus') {
       const c = ann.color ?? '#0f172a';
       return (
-        <g key={ann.id}>
-          {isHov && <circle cx={ann.x} cy={ann.y} r={14} fill={hColor} opacity={0.16} />}
+        <g key={ann.id} data-ann-selected={isSelAnn ? 'true' : undefined}>
+          {(isHov || isSelAnn) && (
+            <circle cx={ann.x} cy={ann.y} r={14} fill={hColor} opacity={isSelAnn ? 0.22 : 0.16} />
+          )}
           <line x1={ann.x - 8} y1={ann.y} x2={ann.x + 8} y2={ann.y} stroke={c} strokeWidth={2.2} strokeLinecap="round" />
           <line x1={ann.x} y1={ann.y - 8} x2={ann.x} y2={ann.y + 8} stroke={c} strokeWidth={2.2} strokeLinecap="round" />
         </g>
@@ -1504,28 +1709,29 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       if (annEditor?.mode === 'edit-text' && annEditor.annId === ann.id) {
         return null;
       }
-      const { width: estW, height: estH, lines, lineHeight } = estimateMultilineTextBounds(ann.text);
+      const fs = ann.fontSize ?? 13.5;
+      const { width: estW, height: estH, lines, lineHeight } = estimateMultilineTextBounds(ann.text, fs);
       return (
-        <g key={ann.id} data-text-ann={ann.id}>
-          {isHov && (
+        <g key={ann.id} data-text-ann={ann.id} data-ann-selected={isSelAnn ? 'true' : undefined}>
+          {(isHov || isSelAnn) && (
             <rect
               x={ann.x - estW / 2 - 4}
-              y={ann.y - 13}
+              y={ann.y - fs}
               width={estW + 8}
               height={estH + 4}
               rx={6}
               fill={hColor}
-              fillOpacity={0.14}
+              fillOpacity={isSelAnn ? 0.16 : 0.12}
               stroke={hColor}
-              strokeWidth={1}
+              strokeWidth={isSelAnn ? 1.2 : 1}
             />
           )}
           <text
             x={ann.x}
-            y={ann.y + 5}
+            y={ann.y + fs * 0.37}
             textAnchor="middle"
             fontFamily="Inter, system-ui, sans-serif"
-            fontSize="13.5"
+            fontSize={fs}
             fontWeight="600"
             fill={ann.color ?? '#1e293b'}
             style={{ userSelect: 'none' }}
@@ -1554,15 +1760,20 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     const chordMidX = (ann.x1 + ann.x2) / 2;
     const chordMidY = (ann.y1 + ann.y2) / 2;
     return (
-      <g key={ann.id} data-arrow-style={arrowStyle}>
-        {(isHov || isDraggingThisCurve) && (
+      <g
+        key={ann.id}
+        data-arrow-id={ann.id}
+        data-arrow-style={arrowStyle}
+        data-ann-selected={isSelAnn ? 'true' : undefined}
+      >
+        {(isHov || isSelAnn || isDraggingThisCurve) && (
           <path
             d={arrowData.haloPath}
             fill="none"
             stroke={hColor}
             strokeWidth={12}
             strokeLinecap="round"
-            opacity={0.16}
+            opacity={isSelAnn || isDraggingThisCurve ? 0.22 : 0.14}
           />
         )}
         {isCurved && isDraggingThisCurve && (
@@ -1587,35 +1798,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           strokeDasharray={arrowData.dashArray}
         />
         <polygon points={arrowData.headPolygon} fill={c} />
-        {isCurved && activeTool !== 'erase' && (
-          <g
-            className={`curve-bend-handle ${isDraggingThisCurve ? 'is-active' : ''}`}
-            data-curve-handle={ann.id}
-            transform={`translate(${arrowData.labelX}, ${arrowData.labelY})`}
-            onPointerDown={(e) => handleCurveHandlePointerDown(ann, e)}
-            style={{ cursor: isDraggingThisCurve ? 'grabbing' : 'grab' }}
-          >
-            <title>{t.curveHandleTooltip}</title>
-            <circle cx={0} cy={0} r={11} fill="transparent" />
-            <circle
-              className="curve-handle-outer"
-              cx={0}
-              cy={0}
-              r={isDraggingThisCurve ? 7 : 6}
-              fill={isDraggingThisCurve ? '#2563eb' : '#ffffff'}
-              stroke="#2563eb"
-              strokeWidth={1.8}
-            />
-            <circle
-              className="curve-handle-dot"
-              cx={0}
-              cy={0}
-              r={2.1}
-              fill={isDraggingThisCurve ? '#ffffff' : '#2563eb'}
-              style={{ pointerEvents: 'none' }}
-            />
-          </g>
-        )}
         {ann.labelAbove && (
           <text
             x={arrowData.labelX}
@@ -1995,7 +2177,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             );
           })()}
 
-          {/* 5. Selection Bounding Box (entire region draggable!) & Direct Rotate Handle */}
+          {/* 5. Selection Bounding Box (draggable, 8-way horizontal/vertical/corner resize handles & rotate handle) */}
           {selectionBox && !marquee && !lasso && (
             <g>
               <rect
@@ -2040,6 +2222,56 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                   style={{ pointerEvents: 'none' }}
                 />
               </g>
+              {/* 8 Resize Handles: 4 corners (nw, ne, se, sw) + 4 horizontal/vertical midpoints (n, s, e, w) */}
+              {([
+                { dir: 'nw' as ResizeHandleDir, hx: selectionBox.x, hy: selectionBox.y, cursor: 'nwse-resize' },
+                { dir: 'n' as ResizeHandleDir, hx: selectionBox.x + selectionBox.width / 2, hy: selectionBox.y, cursor: 'ns-resize' },
+                { dir: 'ne' as ResizeHandleDir, hx: selectionBox.x + selectionBox.width, hy: selectionBox.y, cursor: 'nesw-resize' },
+                { dir: 'e' as ResizeHandleDir, hx: selectionBox.x + selectionBox.width, hy: selectionBox.y + selectionBox.height / 2, cursor: 'ew-resize' },
+                { dir: 'se' as ResizeHandleDir, hx: selectionBox.x + selectionBox.width, hy: selectionBox.y + selectionBox.height, cursor: 'nwse-resize' },
+                { dir: 's' as ResizeHandleDir, hx: selectionBox.x + selectionBox.width / 2, hy: selectionBox.y + selectionBox.height, cursor: 'ns-resize' },
+                { dir: 'sw' as ResizeHandleDir, hx: selectionBox.x, hy: selectionBox.y + selectionBox.height, cursor: 'nesw-resize' },
+                { dir: 'w' as ResizeHandleDir, hx: selectionBox.x, hy: selectionBox.y + selectionBox.height / 2, cursor: 'ew-resize' },
+              ]).map(({ dir, hx, hy, cursor }) => {
+                const isSide = dir.length === 1;
+                const isHorizEdge = dir === 'n' || dir === 's';
+                return (
+                  <g
+                    key={dir}
+                    className={`resize-handle ${resizeDrag?.dir === dir ? 'is-active' : ''}`}
+                    data-resize-handle={dir}
+                    transform={`translate(${hx}, ${hy})`}
+                    onPointerDown={(e) => handleResizeHandlePointerDown(dir, e)}
+                    style={{ cursor }}
+                  >
+                    <title>{t.resizeHandleTooltip}</title>
+                    <circle cx={0} cy={0} r={9} fill="transparent" />
+                    {isSide ? (
+                      <rect
+                        x={isHorizEdge ? -7 : -3.5}
+                        y={isHorizEdge ? -3.5 : -7}
+                        width={isHorizEdge ? 14 : 7}
+                        height={isHorizEdge ? 7 : 14}
+                        rx={3.5}
+                        fill={resizeDrag?.dir === dir ? '#2563eb' : '#ffffff'}
+                        stroke="#2563eb"
+                        strokeWidth={1.6}
+                      />
+                    ) : (
+                      <rect
+                        x={-4.5}
+                        y={-4.5}
+                        width={9}
+                        height={9}
+                        rx={2.5}
+                        fill={resizeDrag?.dir === dir ? '#2563eb' : '#ffffff'}
+                        stroke="#2563eb"
+                        strokeWidth={1.6}
+                      />
+                    )}
+                  </g>
+                );
+              })}
               {rotateDrag && (
                 <g style={{ pointerEvents: 'none' }}>
                   <circle
@@ -2067,6 +2299,56 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
               )}
             </g>
           )}
+
+          {/* 5b. Curved Arrow Midpoint Curvature Handles (ONLY visible when that curved arrow is selected!) */}
+          {annotations
+            .filter(
+              (ann): ann is ReactionArrowAnnotation =>
+                ann.type === 'arrow' &&
+                (ann.style === 'curved' || ann.style === 'curved-half') &&
+                (selectedAnnIds.has(ann.id) || curveDrag?.annId === ann.id)
+            )
+            .map((ann) => {
+              const isDraggingThisCurve = curveDrag?.annId === ann.id;
+              const arrowData = computeArrowRenderData(
+                ann.x1,
+                ann.y1,
+                ann.x2,
+                ann.y2,
+                ann.style ?? 'curved',
+                ann.curveOffset
+              );
+              return (
+                <g
+                  key={`curve_handle_${ann.id}`}
+                  className={`curve-bend-handle ${isDraggingThisCurve ? 'is-active' : ''}`}
+                  data-curve-handle={ann.id}
+                  transform={`translate(${arrowData.labelX}, ${arrowData.labelY})`}
+                  onPointerDown={(e) => handleCurveHandlePointerDown(ann, e)}
+                  style={{ cursor: isDraggingThisCurve ? 'grabbing' : 'grab' }}
+                >
+                  <title>{t.curveHandleTooltip}</title>
+                  <circle cx={0} cy={0} r={11} fill="transparent" />
+                  <circle
+                    className="curve-handle-outer"
+                    cx={0}
+                    cy={0}
+                    r={isDraggingThisCurve ? 7 : 6}
+                    fill={isDraggingThisCurve ? '#2563eb' : '#ffffff'}
+                    stroke="#2563eb"
+                    strokeWidth={1.8}
+                  />
+                  <circle
+                    className="curve-handle-dot"
+                    cx={0}
+                    cy={0}
+                    r={2.1}
+                    fill={isDraggingThisCurve ? '#ffffff' : '#2563eb'}
+                    style={{ pointerEvents: 'none' }}
+                  />
+                </g>
+              );
+            })}
 
           {/* 6. Ghost Preview: Bond Drag */}
           {bondDrag && bondDrag.hasDragged && (
@@ -2246,12 +2528,20 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
       {/* Direct On-Canvas Multiline Text Editor (Enter = new line, Blur / Esc / Ctrl+Enter = commit) */}
       {annEditor && (annEditor.mode === 'new-text' || annEditor.mode === 'edit-text') && (() => {
-        const bounds = estimateMultilineTextBounds(annEditor.text || ' ');
+        const existingAnn =
+          annEditor.mode === 'edit-text' && annEditor.annId
+            ? annotations.find((n) => n.id === annEditor.annId)
+            : undefined;
+        const editorFs =
+          existingAnn && existingAnn.type === 'text' ? existingAnn.fontSize ?? 13.5 : 13.5;
+        const measureText = annEditor.text.length > 0 ? annEditor.text : t.editorTextPlaceholder;
+        const bounds = estimateMultilineTextBounds(measureText, editorFs);
+        const lineCount = Math.max(1, annEditor.text.split('\n').length);
         const screenX = annEditor.worldPos.x * viewport.zoom + viewport.panX;
-        const screenY = (annEditor.worldPos.y - 12) * viewport.zoom + viewport.panY;
-        const boxW = Math.max(96, bounds.width * viewport.zoom + 28);
-        const lineH = 19 * viewport.zoom;
-        const boxH = Math.max(lineH + 8, bounds.lines.length * lineH + 10);
+        const screenY = (annEditor.worldPos.y - editorFs) * viewport.zoom + viewport.panY;
+        const boxW = Math.max(196, bounds.width * viewport.zoom + 36);
+        const lineH = bounds.lineHeight * viewport.zoom;
+        const boxH = Math.max(lineH + 10, lineCount * lineH + 12);
         return (
           <div
             className="canvas-direct-text-wrap"
@@ -2268,12 +2558,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
               style={{
                 width: `${boxW}px`,
                 height: `${boxH}px`,
-                fontSize: `${13.5 * viewport.zoom}px`,
+                fontSize: `${editorFs * viewport.zoom}px`,
                 lineHeight: `${lineH}px`,
               }}
               value={annEditor.text}
               placeholder={t.editorTextPlaceholder}
-              rows={Math.max(1, bounds.lines.length)}
+              rows={lineCount}
               autoFocus
               onChange={(e) =>
                 setAnnEditor({ ...annEditor, text: e.target.value, error: undefined })
