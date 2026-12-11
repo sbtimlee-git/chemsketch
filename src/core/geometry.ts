@@ -1,3 +1,4 @@
+import { stripRichTextTags } from './richText';
 import { Atom, Bond, BondOrder, CanvasAnnotation, MedChemScaffoldId, MoleculeGraph, Point, RingTemplateId } from './types';
 
 export const BOND_LENGTH = 46; // World SVG units per standard bond
@@ -112,9 +113,10 @@ export function findNearestBond(
 }
 
 export function estimateAnnotationTextWidth(text: string, fontSize = 13.5): number {
+  const plain = stripRichTextTags(text);
   const scale = fontSize / 13.5;
   let w = 0;
-  for (const ch of text) {
+  for (const ch of plain) {
     // Wide CJK / Hangul characters render ~14.6px at 13.5px bold font size
     if (ch.charCodeAt(0) > 0x2e7f) w += 14.8 * scale;
     else if (ch >= 'A' && ch <= 'Z') w += 9.5 * scale;
@@ -128,7 +130,8 @@ export function estimateMultilineTextBounds(
   text: string,
   fontSize = 13.5
 ): { width: number; height: number; lines: string[]; lineHeight: number } {
-  const lines = text.split('\n');
+  const plain = stripRichTextTags(text);
+  const lines = plain.split('\n');
   const lineHeight = Math.round((fontSize / 13.5) * 19);
   let maxW = 36 * (fontSize / 13.5);
   for (const ln of lines) {
@@ -139,6 +142,91 @@ export function estimateMultilineTextBounds(
     height: Math.max(lineHeight + 4, lines.length * lineHeight + 6),
     lines,
     lineHeight,
+  };
+}
+
+/**
+ * Compute collision-free world center position for an (E)/(Z) double-bond stereo label.
+ * Evaluates BOTH perpendicular normals of the double bond at generous clearance (18px)
+ * so the label NEVER intrudes into either line of the double bond at any angle,
+ * picking the side with greater clearance from neighboring atoms and bonds.
+ */
+export function computeEzLabelPos(
+  bond: Bond,
+  graph: MoleculeGraph,
+  customOffset?: Point
+): Point | null {
+  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
+  const a1 = atomMap.get(bond.from);
+  const a2 = atomMap.get(bond.to);
+  if (!a1 || !a2) return null;
+
+  const midX = (a1.x + a2.x) / 2;
+  const midY = (a1.y + a2.y) / 2;
+  const dx = a2.x - a1.x;
+  const dy = a2.y - a1.y;
+  const len = Math.hypot(dx, dy) || 1;
+  // Two unit normals perpendicular to the double bond
+  const nA = { x: -dy / len, y: dx / len };
+  const nB = { x: dy / len, y: -dx / len };
+  const clearance = 18;
+  const candA = { x: midX + nA.x * clearance, y: midY + nA.y * clearance };
+  const candB = { x: midX + nB.x * clearance, y: midY + nB.y * clearance };
+
+  const scoreCandidate = (pt: Point): number => {
+    let minClear = Infinity;
+    for (const a of graph.atoms) {
+      if (a.id === bond.from || a.id === bond.to) continue;
+      minClear = Math.min(minClear, Math.hypot(pt.x - a.x, pt.y - a.y));
+    }
+    for (const b of graph.bonds) {
+      if (b.id === bond.id) continue;
+      const p1 = atomMap.get(b.from);
+      const p2 = atomMap.get(b.to);
+      if (!p1 || !p2) continue;
+      minClear = Math.min(minClear, distanceToSegment(pt, p1, p2));
+    }
+    // Gentle preference for visual "above" side when both sides are equally open
+    const aboveTie = -pt.y * 0.002;
+    return minClear + aboveTie;
+  };
+
+  const base = scoreCandidate(candA) >= scoreCandidate(candB) ? candA : candB;
+  return {
+    x: base.x + (customOffset?.x ?? 0),
+    y: base.y + (customOffset?.y ?? 0),
+  };
+}
+
+/**
+ * Compute world center position for an (R)/(S) atom stereo label + optional user drag offset.
+ */
+export function computeRsLabelPos(
+  atom: Atom,
+  graph: MoleculeGraph,
+  hasAsterisk: boolean,
+  customOffset?: Point
+): Point {
+  const openAng = computeOptimalSproutAngle(atom.id, graph);
+  const distR = hasAsterisk ? 25 : 16;
+  return {
+    x: atom.x + Math.cos(openAng) * distR + (customOffset?.x ?? 0),
+    y: atom.y + Math.sin(openAng) * distR + (customOffset?.y ?? 0),
+  };
+}
+
+/**
+ * Compute world center position for a chiral center asterisk (*) + optional user drag offset.
+ */
+export function computeAsteriskLabelPos(
+  atom: Atom,
+  graph: MoleculeGraph,
+  customOffset?: Point
+): Point {
+  const openAng = computeOptimalSproutAngle(atom.id, graph);
+  return {
+    x: atom.x + Math.cos(openAng) * 12.5 + (customOffset?.x ?? 0),
+    y: atom.y + Math.sin(openAng) * 12.5 + (customOffset?.y ?? 0),
   };
 }
 

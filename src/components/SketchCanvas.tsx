@@ -3,11 +3,14 @@ import {
   ATOM_HIT_RADIUS,
   BOND_HIT_DISTANCE,
   BOND_LENGTH,
+  computeAsteriskLabelPos,
   computeChainPoints,
+  computeEzLabelPos,
   computeOptimalSproutAngle,
   computeQuadraticBezierBounds,
   computeRingDragPreview,
   computeRingPlacement,
+  computeRsLabelPos,
   createRingDragAnchor,
   dist,
   estimateMultilineTextBounds,
@@ -23,6 +26,13 @@ import {
   SNAP_MERGE_RADIUS,
   snapAngle,
 } from '../core/geometry';
+import {
+  computeRichLineTspans,
+  parseRichTextLines,
+  richTextToSafeHtml,
+  serializeEditableToRichText,
+  stripRichTextTags,
+} from '../core/richText';
 import {
   addAnnotation,
   addIsolatedAtom,
@@ -216,6 +226,25 @@ interface PanDragState {
   startPanY: number;
 }
 
+interface StereoDragState {
+  startWorld: Point;
+  baseGraph: MoleculeGraph;
+  keys: string[];
+  moved: boolean;
+}
+
+interface RenderedStereoItem {
+  key: string;
+  kind: 'rs' | 'ez' | 'star';
+  label: string;
+  x: number;
+  y: number;
+  color: string;
+  fontSize: number;
+  italic: boolean;
+  atomId?: string;
+}
+
 interface AnnotationEditorState {
   mode: 'new-text' | 'edit-text' | 'edit-arrow' | 'atom-formula';
   annId?: string;
@@ -223,6 +252,7 @@ interface AnnotationEditorState {
   worldPos: Point;
   text: string;
   textBelow: string;
+  fontSize?: number;
   error?: string;
 }
 
@@ -293,7 +323,8 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const t = I18N[lang];
   const svgRef = useRef<SVGSVGElement | null>(null);
   const eraseDragRef = useRef<EraseDragState | null>(null);
-  const directTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const directEditorWrapRef = useRef<HTMLDivElement | null>(null);
+  const directEditableRef = useRef<HTMLDivElement | null>(null);
   const textEditorOpenedAtRef = useRef<number>(0);
   const lastSingleClickRef = useRef<SingleClickSnapshot | null>(null);
   const pendingDblClickRef = useRef<SingleClickSnapshot | null>(null);
@@ -302,6 +333,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const [hoveredAtomId, setHoveredAtomId] = useState<string | null>(null);
   const [hoveredBondId, setHoveredBondId] = useState<string | null>(null);
   const [hoveredAnnId, setHoveredAnnId] = useState<string | null>(null);
+  const [hoveredStereoKey, setHoveredStereoKey] = useState<string | null>(null);
+  const [selectedStereoKeys, setSelectedStereoKeys] = useState<Set<string>>(new Set());
+  const [stereoDrag, setStereoDrag] = useState<StereoDragState | null>(null);
+  const [activeRichFormats, setActiveRichFormats] = useState({
+    bold: false,
+    italic: false,
+    sup: false,
+    sub: false,
+  });
   const [spacePressed, setSpacePressed] = useState(false);
 
   const [bondDrag, setBondDrag] = useState<BondDragState | null>(null);
@@ -321,6 +361,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
   const displayGraph = liveGraphOverride ?? graph;
   const annotations = displayGraph.annotations ?? [];
+  const isSelectTool = activeTool === 'pick' || activeTool === 'select' || activeTool === 'lasso';
 
   const warningAtomSet = useMemo(
     () => new Set(valenceWarnings.map((w) => w.atomId)),
@@ -331,6 +372,155 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     () => new Map(displayGraph.atoms.map((a) => [a.id, a])),
     [displayGraph.atoms]
   );
+
+  const asteriskAtomIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (showChiralAsterisks) {
+      for (const aid of stereoLabels.chiralAtomIds) ids.add(aid);
+    }
+    for (const a of displayGraph.atoms) {
+      if (a.chiralMark) ids.add(a.id);
+    }
+    return ids;
+  }, [showChiralAsterisks, stereoLabels.chiralAtomIds, displayGraph.atoms]);
+
+  const renderedStereoItems = useMemo<RenderedStereoItem[]>(() => {
+    const items: RenderedStereoItem[] = [];
+    const offsets = displayGraph.stereoLabelOffsets ?? {};
+    if (showStereoLabels) {
+      for (const [aid, tag] of Object.entries(stereoLabels.atomStereo)) {
+        const a = atomMap.get(aid);
+        if (!a) continue;
+        const key = `rs:${aid}`;
+        const pos = computeRsLabelPos(a, displayGraph, asteriskAtomIds.has(aid), offsets[key]);
+        items.push({
+          key,
+          kind: 'rs',
+          label: `(${tag})`,
+          x: pos.x,
+          y: pos.y,
+          color: '#4f46e5',
+          fontSize: 10.5,
+          italic: true,
+          atomId: aid,
+        });
+      }
+      for (const [bid, tag] of Object.entries(stereoLabels.bondStereo)) {
+        const b = displayGraph.bonds.find((x) => x.id === bid);
+        if (!b) continue;
+        const key = `ez:${bid}`;
+        const pos = computeEzLabelPos(b, displayGraph, offsets[key]);
+        if (!pos) continue;
+        items.push({
+          key,
+          kind: 'ez',
+          label: `(${tag})`,
+          x: pos.x,
+          y: pos.y,
+          color: '#0d9488',
+          fontSize: 10.5,
+          italic: true,
+        });
+      }
+    }
+    for (const aid of asteriskAtomIds) {
+      const a = atomMap.get(aid);
+      if (!a) continue;
+      const key = `star:${aid}`;
+      const pos = computeAsteriskLabelPos(a, displayGraph, offsets[key]);
+      items.push({
+        key,
+        kind: 'star',
+        label: '*',
+        x: pos.x,
+        y: pos.y,
+        color: a.color ?? '#e11d48',
+        fontSize: 16,
+        italic: false,
+        atomId: aid,
+      });
+    }
+    return items;
+  }, [displayGraph, stereoLabels, showStereoLabels, asteriskAtomIds, atomMap]);
+
+  const findNearestStereoItem = (pt: Point): RenderedStereoItem | null => {
+    let best: RenderedStereoItem | null = null;
+    let bestD = Infinity;
+    for (const item of renderedStereoItems) {
+      const rx = item.kind === 'star' ? 11 : 14;
+      const ry = item.kind === 'star' ? 11 : 11;
+      if (Math.abs(pt.x - item.x) <= rx && Math.abs(pt.y - item.y) <= ry) {
+        const d = Math.hypot(pt.x - item.x, pt.y - item.y);
+        if (d < bestD) {
+          bestD = d;
+          best = item;
+        }
+      }
+    }
+    return best;
+  };
+
+  // Initialize WYSIWYG contentEditable innerHTML whenever a direct text editor opens
+  const directEditorSessionKey =
+    annEditor && (annEditor.mode === 'new-text' || annEditor.mode === 'edit-text')
+      ? `${annEditor.mode}|${annEditor.annId ?? ''}|${annEditor.worldPos.x.toFixed(1)}|${annEditor.worldPos.y.toFixed(1)}`
+      : null;
+
+  useEffect(() => {
+    if (!directEditorSessionKey || !directEditableRef.current || !annEditor) return;
+    const el = directEditableRef.current;
+    el.innerHTML = richTextToSafeHtml(annEditor.text);
+    el.focus();
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    } catch {
+      // Ignore selection range errors
+    }
+    setActiveRichFormats({ bold: false, italic: false, sup: false, sub: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [directEditorSessionKey]);
+
+  const refreshRichFormatState = () => {
+    try {
+      setActiveRichFormats({
+        bold: document.queryCommandState('bold'),
+        italic: document.queryCommandState('italic'),
+        sup: document.queryCommandState('superscript'),
+        sub: document.queryCommandState('subscript'),
+      });
+    } catch {
+      // Ignore
+    }
+  };
+
+  const applyRichCommand = (cmd: 'bold' | 'italic' | 'superscript' | 'subscript') => {
+    const el = directEditableRef.current;
+    if (!el) return;
+    el.focus();
+    try {
+      document.execCommand(cmd, false);
+    } catch {
+      // Ignore
+    }
+    const serialized = serializeEditableToRichText(el);
+    setAnnEditor((prev) => (prev ? { ...prev, text: serialized, error: undefined } : prev));
+    refreshRichFormatState();
+  };
+
+  const adjustEditorFontSize = (delta: number) => {
+    setAnnEditor((prev) => {
+      if (!prev) return prev;
+      const cur = prev.fontSize ?? 13.5;
+      const next = Math.max(8, Math.min(48, Math.round((cur + delta) * 2) / 2));
+      return { ...prev, fontSize: next };
+    });
+    requestAnimationFrame(() => directEditableRef.current?.focus());
+  };
 
   const atomLabels = useMemo(() => {
     const map = new Map<string, RenderAtomLabel>();
@@ -563,6 +753,17 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   ]);
 
   const updateHoverTargets = (worldPt: Point) => {
+    if (isSelectTool) {
+      const stereoItem = findNearestStereoItem(worldPt);
+      if (stereoItem) {
+        setHoveredStereoKey(stereoItem.key);
+        setHoveredAtomId(null);
+        setHoveredBondId(null);
+        setHoveredAnnId(null);
+        return;
+      }
+    }
+    setHoveredStereoKey(null);
     const atom = findNearestAtom(worldPt, displayGraph.atoms, ATOM_HIT_RADIUS);
     if (atom) {
       setHoveredAtomId(atom.id);
@@ -662,12 +863,17 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   };
 
   const commitDirectTextEditor = (editor: AnnotationEditorState) => {
-    const cleaned = editor.text
+    const liveRaw = directEditableRef.current
+      ? serializeEditableToRichText(directEditableRef.current)
+      : editor.text;
+    const cleaned = liveRaw
       .replace(/\r\n/g, '\n')
       .replace(/[ \t]+$/gm, '')
       .replace(/^\n+|\n+$/g, '');
+    const plainVisible = stripRichTextTags(cleaned).trim();
+    const fs = editor.fontSize ?? 13.5;
     if (editor.mode === 'new-text') {
-      if (cleaned.trim()) {
+      if (plainVisible) {
         onCommitGraph(
           addAnnotation(displayGraph, {
             id: nextId('n'),
@@ -675,16 +881,17 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             x: editor.worldPos.x,
             y: editor.worldPos.y,
             text: cleaned,
+            fontSize: fs,
           })
         );
       }
     } else if (editor.mode === 'edit-text' && editor.annId) {
-      if (!cleaned.trim()) {
+      if (!plainVisible) {
         onCommitGraph(deleteAnnotation(displayGraph, editor.annId));
       } else {
         onCommitGraph(
           updateAnnotation(displayGraph, editor.annId, (a) =>
-            a.type === 'text' ? { ...a, text: cleaned } : a
+            a.type === 'text' ? { ...a, text: cleaned, fontSize: fs } : a
           )
         );
       }
@@ -737,6 +944,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         worldPos: { x: hitAnn.x, y: hitAnn.y },
         text: hitAnn.text,
         textBelow: '',
+        fontSize: hitAnn.fontSize ?? 13.5,
       });
       return true;
     }
@@ -815,6 +1023,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           worldPos: { x: clickedAnn.x, y: clickedAnn.y },
           text: clickedAnn.text,
           textBelow: '',
+          fontSize: clickedAnn.fontSize ?? 13.5,
         });
         return;
       }
@@ -851,6 +1060,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           worldPos: worldPt,
           text: '',
           textBelow: '',
+          fontSize: 13.5,
         });
       }
       return;
@@ -1046,8 +1256,34 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
-    // Select (Box) or Lasso (Freehand) tool
-    if (activeTool === 'select' || activeTool === 'lasso') {
+    // Pick (Single Item), Select (Box), or Lasso (Freehand) tool
+    if (isSelectTool) {
+      // 1. Selectable & draggable stereo labels: (R)/(S), (E)/(Z), and *
+      const hitStereo = findNearestStereoItem(worldPt);
+      if (hitStereo) {
+        lastSingleClickRef.current = null;
+        if (e.shiftKey) {
+          const nextKeys = new Set(selectedStereoKeys);
+          if (nextKeys.has(hitStereo.key)) nextKeys.delete(hitStereo.key);
+          else nextKeys.add(hitStereo.key);
+          setSelectedStereoKeys(nextKeys);
+        } else {
+          const alreadySelected = selectedStereoKeys.has(hitStereo.key);
+          const nextKeys = alreadySelected ? new Set(selectedStereoKeys) : new Set([hitStereo.key]);
+          if (!alreadySelected) {
+            onSelectionChange(new Set(), new Set(), new Set());
+            setSelectedStereoKeys(nextKeys);
+          }
+          setStereoDrag({
+            startWorld: worldPt,
+            baseGraph: displayGraph,
+            keys: Array.from(nextKeys),
+            moved: false,
+          });
+        }
+        return;
+      }
+
       const insideSelectionBox =
         selectionBox &&
         worldPt.x >= selectionBox.x &&
@@ -1068,6 +1304,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       }
 
       if (hitAtom) {
+        if (!e.shiftKey) setSelectedStereoKeys(new Set());
         if (e.shiftKey) {
           const nextSel = new Set(selectedAtomIds);
           if (nextSel.has(hitAtom.id)) nextSel.delete(hitAtom.id);
@@ -1090,6 +1327,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           });
         }
       } else if (hitBond) {
+        if (!e.shiftKey) setSelectedStereoKeys(new Set());
         if (e.shiftKey) {
           const nextAtoms = new Set(selectedAtomIds);
           const alreadySelected = selectedBondIds.has(hitBond.id);
@@ -1128,6 +1366,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           });
         }
       } else if (hitAnn) {
+        if (!e.shiftKey) setSelectedStereoKeys(new Set());
         if (e.shiftKey) {
           const nextAnns = new Set(selectedAnnIds);
           if (nextAnns.has(hitAnn.id)) nextAnns.delete(hitAnn.id);
@@ -1152,10 +1391,11 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       } else {
         if (!e.shiftKey) {
           selectTracked(new Set(), new Set(), new Set());
+          setSelectedStereoKeys(new Set());
         }
         if (activeTool === 'lasso') {
           setLasso({ points: [worldPt], shiftToggle: e.shiftKey });
-        } else {
+        } else if (activeTool === 'select') {
           setMarquee({ start: worldPt, current: worldPt, shiftToggle: e.shiftKey });
         }
       }
@@ -1415,6 +1655,27 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
+    if (stereoDrag) {
+      const dx = worldPt.x - stereoDrag.startWorld.x;
+      const dy = worldPt.y - stereoDrag.startWorld.y;
+      if (Math.hypot(dx, dy) > 1.5 || stereoDrag.moved) {
+        const baseOffsets = stereoDrag.baseGraph.stereoLabelOffsets ?? {};
+        const nextOffsets: Record<string, Point> = { ...baseOffsets };
+        for (const key of stereoDrag.keys) {
+          const prev = baseOffsets[key] ?? { x: 0, y: 0 };
+          nextOffsets[key] = { x: prev.x + dx, y: prev.y + dy };
+        }
+        setLiveGraphOverride({
+          ...stereoDrag.baseGraph,
+          stereoLabelOffsets: nextOffsets,
+        });
+        if (!stereoDrag.moved) {
+          setStereoDrag({ ...stereoDrag, moved: true });
+        }
+      }
+      return;
+    }
+
     if (moveDrag) {
       const dx = worldPt.x - moveDrag.startWorld.x;
       const dy = worldPt.y - moveDrag.startWorld.y;
@@ -1472,6 +1733,15 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
     if (panDrag) {
       setPanDrag(null);
+      return;
+    }
+
+    if (stereoDrag) {
+      if (stereoDrag.moved && liveGraphOverride) {
+        onCommitGraph(liveGraphOverride);
+      }
+      setLiveGraphOverride(null);
+      setStereoDrag(null);
       return;
     }
 
@@ -1665,6 +1935,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             draggedAnns.add(ann.id);
           }
         }
+        const draggedStereo = new Set<string>();
+        for (const item of renderedStereoItems) {
+          if (item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY) {
+            draggedStereo.add(item.key);
+          }
+        }
         const { atoms, bonds } = mergeSelectionToggle(
           selectedAtomIds,
           draggedAtoms,
@@ -1680,6 +1956,16 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         } else {
           for (const nid of draggedAnns) nextAnns.add(nid);
         }
+        const nextStereo = marquee.shiftToggle ? new Set(selectedStereoKeys) : new Set<string>();
+        if (marquee.shiftToggle) {
+          for (const k of draggedStereo) {
+            if (nextStereo.has(k)) nextStereo.delete(k);
+            else nextStereo.add(k);
+          }
+        } else {
+          for (const k of draggedStereo) nextStereo.add(k);
+        }
+        setSelectedStereoKeys(nextStereo);
         onSelectionChange(atoms, bonds, nextAnns);
       }
       setMarquee(null);
@@ -1718,6 +2004,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             draggedAnns.add(ann.id);
           }
         }
+        const draggedStereo = new Set<string>();
+        for (const item of renderedStereoItems) {
+          if (isPointInPolygon({ x: item.x, y: item.y }, lasso.points)) {
+            draggedStereo.add(item.key);
+          }
+        }
         const { atoms, bonds } = mergeSelectionToggle(
           selectedAtomIds,
           draggedAtoms,
@@ -1733,6 +2025,16 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         } else {
           for (const nid of draggedAnns) nextAnns.add(nid);
         }
+        const nextStereo = lasso.shiftToggle ? new Set(selectedStereoKeys) : new Set<string>();
+        if (lasso.shiftToggle) {
+          for (const k of draggedStereo) {
+            if (nextStereo.has(k)) nextStereo.delete(k);
+            else nextStereo.add(k);
+          }
+        } else {
+          for (const k of draggedStereo) nextStereo.add(k);
+        }
+        setSelectedStereoKeys(nextStereo);
         onSelectionChange(atoms, bonds, nextAnns);
       }
       setLasso(null);
@@ -1869,10 +2171,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const cursorClass =
     panDrag || spacePressed || rotateDrag || curveDrag
       ? 'cursor-grab'
-      : moveDrag || ((activeTool === 'select' || activeTool === 'lasso') && isCursorInSelectionBox)
+      : moveDrag || stereoDrag || (isSelectTool && (isCursorInSelectionBox || hoveredStereoKey))
       ? 'cursor-move'
       : activeTool === 'erase'
       ? 'cursor-eraser'
+      : activeTool === 'pick'
+      ? 'cursor-default'
       : activeTool === 'select'
       ? 'cursor-box-select'
       : activeTool === 'lasso'
@@ -1882,17 +2186,6 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       : 'cursor-crosshair';
 
   const rotateAngleDeg = rotateDrag ? Math.round((rotateDrag.currentDeltaRad * 180) / Math.PI) : 0;
-
-  const asteriskAtomIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (showChiralAsterisks) {
-      for (const aid of stereoLabels.chiralAtomIds) ids.add(aid);
-    }
-    for (const a of displayGraph.atoms) {
-      if (a.chiralMark) ids.add(a.id);
-    }
-    return ids;
-  }, [showChiralAsterisks, stereoLabels.chiralAtomIds, displayGraph.atoms]);
 
   const renderAnnotation = (ann: CanvasAnnotation) => {
     const isHov = hoveredAnnId === ann.id;
@@ -1916,7 +2209,9 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         return null;
       }
       const fs = ann.fontSize ?? 13.5;
-      const { width: estW, height: estH, lines, lineHeight } = estimateMultilineTextBounds(ann.text, fs);
+      const { width: estW, height: estH, lineHeight } = estimateMultilineTextBounds(ann.text, fs);
+      const richLines = parseRichTextLines(ann.text, Boolean(ann.bold), Boolean(ann.italic));
+      const baseColor = ann.color ?? '#1e293b';
       return (
         <g key={ann.id} data-text-ann={ann.id} data-ann-selected={isSelAnn ? 'true' : undefined}>
           {(isHov || isSelAnn) && (
@@ -1932,22 +2227,35 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
               strokeWidth={isSelAnn ? 1.2 : 1}
             />
           )}
-          <text
-            x={ann.x}
-            y={ann.y + fs * 0.37}
-            textAnchor="middle"
-            fontFamily="Inter, system-ui, sans-serif"
-            fontSize={fs}
-            fontWeight="600"
-            fill={ann.color ?? '#1e293b'}
-            style={{ userSelect: 'none' }}
-          >
-            {lines.map((ln, idx) => (
-              <tspan key={idx} x={ann.x} dy={idx === 0 ? 0 : lineHeight}>
-                {ln || ' '}
-              </tspan>
-            ))}
-          </text>
+          {richLines.map((lineRuns, li) => {
+            const segments = computeRichLineTspans(lineRuns, fs);
+            return (
+              <text
+                key={li}
+                x={ann.x}
+                y={ann.y + fs * 0.37 + li * lineHeight}
+                textAnchor="middle"
+                fontFamily="Inter, system-ui, sans-serif"
+                fontSize={fs}
+                fill={baseColor}
+                style={{ userSelect: 'none' }}
+              >
+                {segments.length === 0
+                  ? ' '
+                  : segments.map((seg, si) => (
+                      <tspan
+                        key={si}
+                        dy={Math.abs(seg.dy) > 0.01 ? seg.dy : undefined}
+                        fontSize={Math.abs(seg.fontSize - fs) > 0.05 ? seg.fontSize : undefined}
+                        fontWeight={seg.bold ? 700 : 500}
+                        fontStyle={seg.italic ? 'italic' : undefined}
+                      >
+                        {seg.text}
+                      </tspan>
+                    ))}
+              </text>
+            );
+          })}
         </g>
       );
     }
@@ -2255,89 +2563,52 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             );
           })}
 
-          {/* 3. Render IUPAC CIP Stereo Badges: (R)/(S), (E)/(Z), and Chiral Center Asterisks (*) */}
-          {showStereoLabels && (
-            <g style={{ pointerEvents: 'none', userSelect: 'none' }}>
-              {Object.entries(stereoLabels.atomStereo).map(([aid, tag]) => {
-                const a = atomMap.get(aid);
-                if (!a) return null;
-                const openAng = computeOptimalSproutAngle(aid, displayGraph);
-                const hasAsterisk = asteriskAtomIds.has(aid);
-                const distR = hasAsterisk ? 25 : 16;
-                const sx = a.x + Math.cos(openAng) * distR;
-                const sy = a.y + Math.sin(openAng) * distR + 3.5;
+          {/* 3. Render Selectable & Draggable IUPAC CIP Stereo Badges: (R)/(S), (E)/(Z), and * */}
+          {renderedStereoItems.length > 0 && (
+            <g style={{ userSelect: 'none', pointerEvents: 'none' }}>
+              {renderedStereoItems.map((item) => {
+                const isSel = selectedStereoKeys.has(item.key);
+                const isHov = hoveredStereoKey === item.key && isSelectTool;
+                const boxW = item.kind === 'star' ? 18 : 26;
+                const boxH = item.kind === 'star' ? 18 : 16;
+                const baselineY = item.kind === 'star' ? item.y + 5.5 : item.y + 3.5;
                 return (
-                  <text
-                    key={`rs_${aid}`}
-                    x={sx}
-                    y={sy}
-                    textAnchor="middle"
-                    fontFamily="Inter, system-ui, sans-serif"
-                    fontSize="10.5"
-                    fontStyle="italic"
-                    fontWeight="700"
-                    fill="#4f46e5"
-                    stroke="#ffffff"
-                    strokeWidth={3}
-                    paintOrder="stroke"
+                  <g
+                    key={`stereo_${item.key}`}
+                    data-stereo-key={item.key}
+                    data-stereo-kind={item.kind}
+                    data-stereo-selected={isSel ? 'true' : undefined}
                   >
-                    ({tag})
-                  </text>
-                );
-              })}
-              {Object.entries(stereoLabels.bondStereo).map(([bid, tag]) => {
-                const b = displayGraph.bonds.find((x) => x.id === bid);
-                if (!b) return null;
-                const a1 = atomMap.get(b.from);
-                const a2 = atomMap.get(b.to);
-                if (!a1 || !a2) return null;
-                return (
-                  <text
-                    key={`ez_${bid}`}
-                    x={(a1.x + a2.x) / 2}
-                    y={(a1.y + a2.y) / 2 - 9}
-                    textAnchor="middle"
-                    fontFamily="Inter, system-ui, sans-serif"
-                    fontSize="10.5"
-                    fontStyle="italic"
-                    fontWeight="700"
-                    fill="#0d9488"
-                    stroke="#ffffff"
-                    strokeWidth={3}
-                    paintOrder="stroke"
-                  >
-                    ({tag})
-                  </text>
-                );
-              })}
-            </g>
-          )}
-
-          {asteriskAtomIds.size > 0 && (
-            <g style={{ pointerEvents: 'none', userSelect: 'none' }}>
-              {[...asteriskAtomIds].map((aid) => {
-                const a = atomMap.get(aid);
-                if (!a) return null;
-                const openAng = computeOptimalSproutAngle(aid, displayGraph);
-                const sx = a.x + Math.cos(openAng) * 12.5;
-                const sy = a.y + Math.sin(openAng) * 12.5 + 5.5;
-                return (
-                  <text
-                    key={`chiral_star_${aid}`}
-                    data-chiral-asterisk={aid}
-                    x={sx}
-                    y={sy}
-                    textAnchor="middle"
-                    fontFamily="Inter, system-ui, sans-serif"
-                    fontSize="16"
-                    fontWeight="800"
-                    fill={a.color ?? '#e11d48'}
-                    stroke="#ffffff"
-                    strokeWidth={3}
-                    paintOrder="stroke"
-                  >
-                    *
-                  </text>
+                    {(isSel || isHov) && (
+                      <rect
+                        x={item.x - boxW / 2}
+                        y={item.y - boxH / 2}
+                        width={boxW}
+                        height={boxH}
+                        rx={5}
+                        fill={isSel ? 'rgba(37, 99, 235, 0.15)' : 'rgba(37, 99, 235, 0.09)'}
+                        stroke="#2563eb"
+                        strokeWidth={isSel ? 1.25 : 0.9}
+                        strokeDasharray={isSel ? '2.5 2' : undefined}
+                      />
+                    )}
+                    <text
+                      data-chiral-asterisk={item.kind === 'star' ? item.atomId : undefined}
+                      x={item.x}
+                      y={baselineY}
+                      textAnchor="middle"
+                      fontFamily="Inter, system-ui, sans-serif"
+                      fontSize={item.fontSize}
+                      fontStyle={item.italic ? 'italic' : undefined}
+                      fontWeight={item.kind === 'star' ? 800 : 700}
+                      fill={item.color}
+                      stroke="#ffffff"
+                      strokeWidth={3}
+                      paintOrder="stroke"
+                    >
+                      {item.label}
+                    </text>
+                  </g>
                 );
               })}
             </g>
@@ -2734,24 +3005,21 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         </g>
       </svg>
 
-      {/* Direct On-Canvas Multiline Text Editor (Enter = new line, Blur / Esc / Ctrl+Enter = commit) */}
+      {/* Direct On-Canvas WYSIWYG Rich Text Editor (Font Size, Bold, Italic, Superscript, Subscript) */}
       {annEditor && (annEditor.mode === 'new-text' || annEditor.mode === 'edit-text') && (() => {
-        const existingAnn =
-          annEditor.mode === 'edit-text' && annEditor.annId
-            ? annotations.find((n) => n.id === annEditor.annId)
-            : undefined;
-        const editorFs =
-          existingAnn && existingAnn.type === 'text' ? existingAnn.fontSize ?? 13.5 : 13.5;
-        const measureText = annEditor.text.length > 0 ? annEditor.text : t.editorTextPlaceholder;
+        const editorFs = annEditor.fontSize ?? 13.5;
+        const plainMeasure = stripRichTextTags(annEditor.text);
+        const measureText = plainMeasure.length > 0 ? plainMeasure : t.editorTextPlaceholder;
         const bounds = estimateMultilineTextBounds(measureText, editorFs);
-        const lineCount = Math.max(1, annEditor.text.split('\n').length);
+        const lineCount = Math.max(1, plainMeasure.split('\n').length);
         const screenX = annEditor.worldPos.x * viewport.zoom + viewport.panX;
         const screenY = (annEditor.worldPos.y - editorFs) * viewport.zoom + viewport.panY;
-        const boxW = Math.max(196, bounds.width * viewport.zoom + 36);
+        const boxW = Math.max(216, bounds.width * viewport.zoom + 40);
         const lineH = bounds.lineHeight * viewport.zoom;
-        const boxH = Math.max(lineH + 10, lineCount * lineH + 12);
+        const minH = Math.max(lineH + 10, lineCount * lineH + 12);
         return (
           <div
+            ref={directEditorWrapRef}
             className="canvas-direct-text-wrap"
             style={{
               left: `${screenX}px`,
@@ -2759,32 +3027,129 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             }}
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <textarea
-              ref={directTextareaRef}
+            {/* Floating Rich-Text Formatting Toolbar */}
+            <div
+              className="rich-text-toolbar"
+              data-rich-text-toolbar
+              onMouseDown={(e) => e.preventDefault()}
+            >
+              <button
+                type="button"
+                data-fmt-size-down
+                className="rt-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => adjustEditorFontSize(-2)}
+                title={t.fmtSizeDown}
+              >
+                A-
+              </button>
+              <span className="rt-size-readout" data-fmt-size-val>
+                {Math.round(editorFs)}
+              </span>
+              <button
+                type="button"
+                data-fmt-size-up
+                className="rt-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => adjustEditorFontSize(2)}
+                title={t.fmtSizeUp}
+              >
+                A+
+              </button>
+              <span className="rt-sep" />
+              <button
+                type="button"
+                data-fmt-bold
+                className={`rt-btn rt-bold ${activeRichFormats.bold ? 'active' : ''}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => applyRichCommand('bold')}
+                title={t.fmtBold}
+              >
+                B
+              </button>
+              <button
+                type="button"
+                data-fmt-italic
+                className={`rt-btn rt-italic ${activeRichFormats.italic ? 'active' : ''}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => applyRichCommand('italic')}
+                title={t.fmtItalic}
+              >
+                I
+              </button>
+              <span className="rt-sep" />
+              <button
+                type="button"
+                data-fmt-sup
+                className={`rt-btn ${activeRichFormats.sup ? 'active' : ''}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => applyRichCommand('superscript')}
+                title={t.fmtSup}
+              >
+                x<sup>2</sup>
+              </button>
+              <button
+                type="button"
+                data-fmt-sub
+                className={`rt-btn ${activeRichFormats.sub ? 'active' : ''}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => applyRichCommand('subscript')}
+                title={t.fmtSub}
+              >
+                x<sub>2</sub>
+              </button>
+            </div>
+
+            <div
+              ref={directEditableRef}
+              contentEditable
+              suppressContentEditableWarning
+              role="textbox"
+              aria-multiline="true"
               data-canvas-text-editor
-              className="canvas-direct-textarea"
+              data-placeholder={t.editorTextPlaceholder}
+              className="canvas-direct-editable"
               style={{
-                width: `${boxW}px`,
-                height: `${boxH}px`,
+                minWidth: `${boxW}px`,
+                minHeight: `${minH}px`,
                 fontSize: `${editorFs * viewport.zoom}px`,
                 lineHeight: `${lineH}px`,
               }}
-              value={annEditor.text}
-              placeholder={t.editorTextPlaceholder}
-              rows={lineCount}
-              autoFocus
-              onChange={(e) =>
-                setAnnEditor({ ...annEditor, text: e.target.value, error: undefined })
-              }
+              onInput={(e) => {
+                const serialized = serializeEditableToRichText(e.currentTarget);
+                setAnnEditor((prev) =>
+                  prev ? { ...prev, text: serialized, error: undefined } : prev
+                );
+                refreshRichFormatState();
+              }}
+              onKeyUp={refreshRichFormatState}
+              onMouseUp={refreshRichFormatState}
               onKeyDown={(e) => {
                 if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) {
                   e.preventDefault();
                   commitDirectTextEditor(annEditor);
+                  return;
+                }
+                if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+                  e.preventDefault();
+                  applyRichCommand('bold');
+                  return;
+                }
+                if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+                  e.preventDefault();
+                  applyRichCommand('italic');
+                  return;
                 }
               }}
-              onBlur={() => {
-                if (performance.now() - textEditorOpenedAtRef.current < 160) {
-                  requestAnimationFrame(() => directTextareaRef.current?.focus());
+              onBlur={(e) => {
+                if (
+                  e.relatedTarget &&
+                  directEditorWrapRef.current?.contains(e.relatedTarget as Node)
+                ) {
+                  return;
+                }
+                if (performance.now() - textEditorOpenedAtRef.current < 180) {
+                  requestAnimationFrame(() => directEditableRef.current?.focus());
                   return;
                 }
                 commitDirectTextEditor(annEditor);

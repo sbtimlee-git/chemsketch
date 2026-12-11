@@ -1917,20 +1917,110 @@ body,
   gap: 3px;
 }
 
+.rich-text-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 5px;
+  margin-bottom: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.98);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+  user-select: none;
+}
+
+.rt-btn {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.rt-btn:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.rt-btn.active {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #2563eb;
+}
+
+.rt-bold {
+  font-weight: 850;
+}
+
+.rt-italic {
+  font-style: italic;
+  font-family: Georgia, serif;
+}
+
+.rt-size-readout {
+  min-width: 20px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.rt-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+  margin: 0 2px;
+}
+
+.canvas-direct-editable,
 .canvas-direct-textarea {
   font-family: Inter, system-ui, -apple-system, sans-serif;
-  font-weight: 600;
+  font-weight: 500;
   color: #1e293b;
   text-align: center;
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.95);
   border: 1.5px dashed var(--accent);
   border-radius: 6px;
-  padding: 2px 8px;
+  padding: 4px 10px;
   outline: none;
   resize: none;
-  overflow: hidden;
+  overflow: visible;
   white-space: pre;
   box-shadow: 0 4px 14px rgba(37, 99, 235, 0.14);
+}
+
+.canvas-direct-editable:empty::before {
+  content: attr(data-placeholder);
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.canvas-direct-editable b,
+.canvas-direct-editable strong {
+  font-weight: 700;
+}
+
+.canvas-direct-editable sup {
+  font-size: 0.72em;
+  vertical-align: super;
+  line-height: 0;
+}
+
+.canvas-direct-editable sub {
+  font-size: 0.72em;
+  vertical-align: sub;
+  line-height: 0;
 }
 
 .canvas-direct-text-hint {
@@ -1978,7 +2068,7 @@ body,
 }
 
 .left-toolbar.is-expanded {
-  width: 146px;
+  width: 156px;
   padding: 8px 7px;
   gap: 8px;
 }
@@ -1995,8 +2085,16 @@ body,
   gap: 3px;
 }
 
+.tool-grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+}
+
 .left-toolbar.is-expanded .pal-btn {
   width: 100%;
+  min-width: 0;
+  padding: 0;
   height: 29px;
 }
 

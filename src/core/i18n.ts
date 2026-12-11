@@ -63,6 +63,7 @@ export interface TranslationBundle {
   flyoutEdit: string;
   flyoutEditHeader: string;
   flyoutEditTitle: string;
+  editPick: string;
   editSelect: string;
   editLasso: string;
   editErase: string;
@@ -127,6 +128,12 @@ export interface TranslationBundle {
   emptyHintTitle: string;
   emptyHintSub: string;
   inlineTextHint: string;
+  fmtSizeDown: string;
+  fmtSizeUp: string;
+  fmtBold: string;
+  fmtItalic: string;
+  fmtSup: string;
+  fmtSub: string;
   rsShowBtn: string;
   rsShowingBtn: string;
   ezShowBtn: string;
@@ -312,6 +319,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     flyoutEdit: '편집',
     flyoutEditHeader: '편집 도구 (Edit)',
     flyoutEditTitle: '편집 — 커서를 올리면 플라이아웃, 클릭하면 이 항목 펼치기',
+    editPick: '개별 선택 (A)',
     editSelect: '사각 선택 (V)',
     editLasso: '자유형 선택 (Q)',
     editErase: '지우개 (E)',
@@ -374,6 +382,12 @@ export const I18N: Record<Language, TranslationBundle> = {
     emptyHintTitle: '캔버스를 클릭하거나 드래그하여 구조를 그리세요',
     emptyHintSub: '결합선·고리 클릭 후 드래그로 각도 조절 · 우클릭: 지우개↔단일결합 · 지우개 드래그 연속 삭제',
     inlineTextHint: 'Enter: 줄바꿈 · Esc / 바깥 클릭: 완료',
+    fmtSizeDown: '글자 크기 작게',
+    fmtSizeUp: '글자 크기 크게',
+    fmtBold: '굵게 (Ctrl+B)',
+    fmtItalic: '기울임 (Ctrl+I)',
+    fmtSup: '윗첨자 (x²)',
+    fmtSub: '아랫첨자 (x₂)',
     rsShowBtn: 'R/S',
     rsShowingBtn: 'R/S',
     ezShowBtn: 'E/Z',
@@ -394,6 +408,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     deleteText: '삭제',
 
     toolHints: {
+      pick: '개별 선택: 원자·결합·화살표·텍스트·입체 표기(R/S, E/Z, *)를 하나씩 클릭해 선택/이동 (Shift+클릭으로 다중 선택)',
       select: '사각 선택: 영역 내부 드래그로 이동 · Shift+클릭/드래그로 선택 추가 및 기존 선택 해제 · 상단 색상 버튼으로 채색',
       lasso: '자유형 선택(Lasso): 자유롭게 그려 선택 · Shift+드래그로 추가 및 겹친 개체 해제',
       erase: '지우개: 클릭 또는 드래그하며 지나가는 원소·결합·작용기 연속 삭제 (우클릭: 단일결합 복귀)',
@@ -577,6 +592,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     flyoutEdit: 'Edit',
     flyoutEditHeader: 'Edit Tools',
     flyoutEditTitle: 'Edit — hover for flyout, click to expand inline',
+    editPick: 'Select Item (A)',
     editSelect: 'Box Select (V)',
     editLasso: 'Lasso (Q)',
     editErase: 'Eraser (E)',
@@ -639,6 +655,12 @@ export const I18N: Record<Language, TranslationBundle> = {
     emptyHintTitle: 'Click or drag on the canvas to draw a structure',
     emptyHintSub: 'Click-drag bonds/rings to rotate · Right-click: Eraser↔Single Bond · Drag-erase supported',
     inlineTextHint: 'Enter: new line · Esc / click outside: done',
+    fmtSizeDown: 'Decrease font size',
+    fmtSizeUp: 'Increase font size',
+    fmtBold: 'Bold (Ctrl+B)',
+    fmtItalic: 'Italic (Ctrl+I)',
+    fmtSup: 'Superscript (x²)',
+    fmtSub: 'Subscript (x₂)',
     rsShowBtn: 'R/S',
     rsShowingBtn: 'R/S',
     ezShowBtn: 'E/Z',
@@ -659,6 +681,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     deleteText: 'Delete',
 
     toolHints: {
+      pick: 'Select Item: click atoms, bonds, arrows, text, or stereo labels (R/S, E/Z, *) one by one to select/move (Shift+click for multi-select)',
       select: 'Box Select: drag inside box to move · Shift+click/drag to add or deselect overlapping items · Color in topbar',
       lasso: 'Freehand Lasso: draw region to select · Shift+drag to add or toggle off overlapping items',
       erase: 'Eraser: click or drag continuously across atoms, bonds, or labels to erase (Right-click: Single Bond)',

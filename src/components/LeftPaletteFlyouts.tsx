@@ -4,6 +4,7 @@ import {
   Eraser,
   Expand,
   LayoutGrid,
+  MousePointer2,
   PanelLeftClose,
   Type,
 } from 'lucide-react';
@@ -47,7 +48,7 @@ const ALL_FLYOUT_KINDS: FlyoutKind[] = [
   'arrows',
 ];
 
-export type EditToolId = 'select' | 'lasso' | 'erase' | 'text';
+export type EditToolId = 'pick' | 'select' | 'lasso' | 'erase' | 'text';
 
 export type BondToolId =
   | 'bond-single'
@@ -57,7 +58,7 @@ export type BondToolId =
   | 'bond-wedge'
   | 'bond-dash';
 
-const EDIT_TOOLS: EditToolId[] = ['select', 'lasso', 'erase', 'text'];
+const EDIT_TOOLS: EditToolId[] = ['pick', 'select', 'lasso', 'erase', 'text'];
 
 const BOND_TOOLS: BondToolId[] = [
   'bond-single',
@@ -125,6 +126,8 @@ interface LeftPaletteFlyoutsProps {
 
 function renderEditIcon(id: EditToolId) {
   switch (id) {
+    case 'pick':
+      return <MousePointer2 size={16} />;
     case 'select':
       return <BoxSelectIcon />;
     case 'lasso':
@@ -251,6 +254,8 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
 
   const editLabel = (id: EditToolId): string => {
     switch (id) {
+      case 'pick':
+        return t.editPick;
       case 'select':
         return t.editSelect;
       case 'lasso':
@@ -421,7 +426,7 @@ export const LeftPaletteFlyouts: React.FC<LeftPaletteFlyoutsProps> = ({
         {expandedKinds.has('edit') ? (
           <div className="inline-cat-card" data-expanded-category="edit">
             {renderInlineHeader('edit', t.sectionEdit)}
-            <div className="tool-grid-4">
+            <div className="tool-grid-5">
               {EDIT_TOOLS.map((eid) => (
                 <button
                   key={eid}

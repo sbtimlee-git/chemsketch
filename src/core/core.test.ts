@@ -14,15 +14,18 @@ import { computeBasicChemistry, expandSuperatoms, splitConnectedMolecules } from
 import { ELEMENTS, PERIODIC_TABLE_ELEMENTS } from './elements';
 import { parseAtomFormulaInput } from './functionalGroups';
 import {
+  computeEzLabelPos,
   computeOptimalSproutAngle,
   computeQuadraticBezierBounds,
   computeRingDragPreview,
   computeRingPlacement,
   createRingDragAnchor,
+  distanceToSegment,
   estimateMultilineTextBounds,
   findNearestAnnotation,
   isPointInPolygon,
 } from './geometry';
+import { computeRichLineTspans, parseRichTextLines, stripRichTextTags } from './richText';
 import {
   addAnnotation,
   addIsolatedAtom,
@@ -1287,7 +1290,9 @@ describe('ChemSketch Core Chemistry Engine', () => {
 
     const svg = exportToSvgString(g);
     expect(svg).toContain('<tspan');
-    expect(svg).toContain('dy="19"');
+    expect(svg).toContain('y="125.00"');
+    expect(svg).toContain('y="144.00"');
+    expect(svg).toContain('y="163.00"');
     expect(svg).toContain('Step 1: Pd/C');
     expect(svg).toContain('95% yield');
   });
@@ -1620,5 +1625,90 @@ describe('ChemSketch Core Chemistry Engine', () => {
         expect(Object.values(props.stereo.atomStereo)).toContain(tc.expectedStereo);
       }
     }
+  });
+
+  it('separates overlapping disconnected molecules during cleanAllMoleculesIndividually and sorts molecules top-left to bottom-right', () => {
+    // 1. Two disconnected molecules intentionally placed right on top of each other
+    const m1 = smilesToGraph('c1ccccc1', 'Benzene1', { x: 300, y: 300 });
+    const m2 = smilesToGraph('CCCC(=O)O', 'Butyric', { x: 310, y: 310 });
+    const m2Atoms = m2.atoms.map((a) => ({ ...a, id: `m2_${a.id}` }));
+    const m2Bonds = m2.bonds.map((b) => ({
+      ...b,
+      id: `m2_${b.id}`,
+      from: `m2_${b.from}`,
+      to: `m2_${b.to}`,
+    }));
+    const overlapping: MoleculeGraph = {
+      atoms: [...m1.atoms, ...m2Atoms],
+      bonds: [...m1.bonds, ...m2Bonds],
+    };
+
+    const cleaned = cleanAllMoleculesIndividually(overlapping);
+    const parts = splitConnectedMolecules(cleaned);
+    expect(parts).toHaveLength(2);
+    // Compute min atom-to-atom distance between the two separated molecules: must be cleanly separated!
+    let minInterDist = Infinity;
+    for (const a of parts[0].atoms) {
+      for (const b of parts[1].atoms) {
+        minInterDist = Math.min(minInterDist, Math.hypot(a.x - b.x, a.y - b.y));
+      }
+    }
+    expect(minInterDist).toBeGreaterThan(40);
+
+    // 2. Top-left -> Top-right -> Bottom-left -> Bottom-right ordering on a 2x2 grid
+    const gridGraph: MoleculeGraph = {
+      atoms: [
+        { id: 'br', element: 'Br', x: 500, y: 400, charge: 0 }, // Bottom-right -> #4
+        { id: 'bl', element: 'Cl', x: 100, y: 410, charge: 0 }, // Bottom-left  -> #3
+        { id: 'tr', element: 'N', x: 500, y: 110, charge: 0 },  // Top-right    -> #2
+        { id: 'tl', element: 'O', x: 100, y: 100, charge: 0 },  // Top-left     -> #1
+      ],
+      bonds: [],
+    };
+    const ordered = splitConnectedMolecules(gridGraph);
+    expect(ordered.map((m) => m.atoms[0].id)).toEqual(['tl', 'tr', 'bl', 'br']);
+  });
+
+  it('places (E)/(Z) labels strictly outside double bonds with custom stereoLabelOffsets and renders rich text (bold/italic/sup/sub) to SVG', () => {
+    // 1. Vertical and tilted (E)-alkenes: computeEzLabelPos must stay >= 17px away from the double bond segment!
+    const alkene = smilesToGraph('C/C=C/C', 'trans-2-butene');
+    const dblBond = alkene.bonds.find((b) => b.order === 2)!;
+    const atomMap = new Map(alkene.atoms.map((a) => [a.id, a]));
+    const a1 = atomMap.get(dblBond.from)!;
+    const a2 = atomMap.get(dblBond.to)!;
+    const ezPos = computeEzLabelPos(dblBond, alkene)!;
+    expect(distanceToSegment(ezPos, a1, a2)).toBeGreaterThanOrEqual(17);
+
+    // Custom stereoLabelOffsets shifts rendered position in SVG export
+    const shifted: MoleculeGraph = {
+      ...alkene,
+      stereoLabelOffsets: { [`ez:${dblBond.id}`]: { x: 25, y: -15 } },
+      annotations: [
+        {
+          id: 'rt1',
+          type: 'text',
+          x: 200,
+          y: 200,
+          text: '<b>H<sub>2</sub>SO<sub>4</sub></b> (10<sup>-3</sup> <i>M</i>)',
+          fontSize: 16,
+        },
+      ],
+    };
+    const props = computeFullProperties(shifted);
+    const svg = exportToSvgString(shifted, { stereoLabels: props.stereo, showStereoLabels: true });
+    expect(svg).toContain(`x="${(ezPos.x + 25).toFixed(2)}"`);
+
+    // 2. Rich text parsing & SVG tspan output (bold, italic, superscript, subscript, font-size)
+    const lines = parseRichTextLines('<b>H<sub>2</sub>SO<sub>4</sub></b> (10<sup>-3</sup> <i>M</i>)');
+    expect(lines).toHaveLength(1);
+    expect(stripRichTextTags('<b>H<sub>2</sub>SO<sub>4</sub></b>')).toBe('H2SO4');
+    const spans = computeRichLineTspans(lines[0], 16);
+    expect(spans.some((s) => s.text === '2' && s.bold && s.dy > 0)).toBe(true);
+    expect(spans.some((s) => s.text === '-3' && s.dy < 0)).toBe(true);
+    expect(spans.some((s) => s.text === 'M' && s.italic)).toBe(true);
+    expect(svg).toContain('font-weight="700"');
+    expect(svg).toContain('font-style="italic"');
+    expect(svg).toContain('font-size="16.0"');
+    expect(svg).toContain('dy="');
   });
 });

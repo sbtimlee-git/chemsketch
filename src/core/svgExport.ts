@@ -1,13 +1,17 @@
 import { computeImplicitHydrogens, formatCharge, getBondOrderSum, getElementInfo, toSubscript } from './elements';
 import { FUNCTIONAL_GROUPS, getDynamicSuperatomLabel } from './functionalGroups';
 import {
+  computeAsteriskLabelPos,
   computeCurvedArrowControlPoint,
+  computeEzLabelPos,
   computeOptimalSproutAngle,
   computeQuadraticBezierBounds,
+  computeRsLabelPos,
   estimateMultilineTextBounds,
   findBondRingCentroids,
   shouldPutHydrogensOnLeft,
 } from './geometry';
+import { computeRichLineTspans, parseRichTextLines } from './richText';
 import { ArrowStyle, Atom, Bond, MoleculeGraph, StereoLabels } from './types';
 
 export interface RenderAtomLabel {
@@ -871,41 +875,33 @@ export function exportToSvgString(
     if (a.chiralMark) asteriskIds.add(a.id);
   }
 
+  const offsets = graph.stereoLabelOffsets ?? {};
   const stereoParts: string[] = [];
   if (stereoLabels && showStereoLabels) {
     for (const [aid, tag] of Object.entries(stereoLabels.atomStereo)) {
       const a = atomMap.get(aid);
       if (!a) continue;
-      const openAng = computeOptimalSproutAngle(aid, graph);
-      const hasAsterisk = asteriskIds.has(aid);
-      const distR = hasAsterisk ? 24 : 16;
-      const sx = a.x + Math.cos(openAng) * distR;
-      const sy = a.y + Math.sin(openAng) * distR + 3.5;
+      const pos = computeRsLabelPos(a, graph, asteriskIds.has(aid), offsets[`rs:${aid}`]);
       stereoParts.push(
-        `<text x="${sx.toFixed(2)}" y="${sy.toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="10.5" font-style="italic" font-weight="700" fill="#4f46e5" stroke="#ffffff" stroke-width="3" paint-order="stroke">(${tag})</text>`
+        `<text x="${pos.x.toFixed(2)}" y="${(pos.y + 3.5).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="10.5" font-style="italic" font-weight="700" fill="#4f46e5" stroke="#ffffff" stroke-width="3" paint-order="stroke">(${tag})</text>`
       );
     }
     for (const [bid, tag] of Object.entries(stereoLabels.bondStereo)) {
       const b = graph.bonds.find((x) => x.id === bid);
       if (!b) continue;
-      const a1 = atomMap.get(b.from);
-      const a2 = atomMap.get(b.to);
-      if (!a1 || !a2) continue;
-      const mx = (a1.x + a2.x) / 2;
-      const my = (a1.y + a2.y) / 2 - 8;
+      const pos = computeEzLabelPos(b, graph, offsets[`ez:${bid}`]);
+      if (!pos) continue;
       stereoParts.push(
-        `<text x="${mx.toFixed(2)}" y="${my.toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="10" font-style="italic" font-weight="700" fill="#0d9488">(${tag})</text>`
+        `<text x="${pos.x.toFixed(2)}" y="${(pos.y + 3.5).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="10.5" font-style="italic" font-weight="700" fill="#0d9488" stroke="#ffffff" stroke-width="3" paint-order="stroke">(${tag})</text>`
       );
     }
   }
   for (const aid of asteriskIds) {
     const a = atomMap.get(aid);
     if (!a) continue;
-    const openAng = computeOptimalSproutAngle(aid, graph);
-    const sx = a.x + Math.cos(openAng) * 12.5;
-    const sy = a.y + Math.sin(openAng) * 12.5 + 5.5;
+    const pos = computeAsteriskLabelPos(a, graph, offsets[`star:${aid}`]);
     stereoParts.push(
-      `<text x="${sx.toFixed(2)}" y="${sy.toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="800" fill="${a.color ?? '#e11d48'}" stroke="#ffffff" stroke-width="3" paint-order="stroke">*</text>`
+      `<text x="${pos.x.toFixed(2)}" y="${(pos.y + 5.5).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="800" fill="${a.color ?? '#e11d48'}" stroke="#ffffff" stroke-width="3" paint-order="stroke">*</text>`
     );
   }
 
@@ -919,16 +915,25 @@ export function exportToSvgString(
       );
     } else if (ann.type === 'text') {
       const fs = ann.fontSize ?? 13.5;
-      const { lines, lineHeight } = estimateMultilineTextBounds(ann.text, fs);
-      const tspans = lines
-        .map(
-          (ln, i) =>
-            `<tspan x="${ann.x.toFixed(2)}" dy="${i === 0 ? '0' : String(lineHeight)}">${escapeXml(ln || ' ')}</tspan>`
-        )
-        .join('');
-      annParts.push(
-        `<text x="${ann.x.toFixed(2)}" y="${(ann.y + fs * 0.37).toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="${fs.toFixed(1)}" font-weight="600" fill="${ann.color ?? '#1e293b'}">${tspans}</text>`
-      );
+      const { lineHeight } = estimateMultilineTextBounds(ann.text, fs);
+      const richLines = parseRichTextLines(ann.text, Boolean(ann.bold), Boolean(ann.italic));
+      const baseColor = ann.color ?? '#1e293b';
+      for (let li = 0; li < richLines.length; li++) {
+        const yPos = ann.y + fs * 0.37 + li * lineHeight;
+        const tspans = computeRichLineTspans(richLines[li], fs)
+          .map((seg) => {
+            const dyAttr = Math.abs(seg.dy) > 0.01 ? ` dy="${seg.dy.toFixed(2)}"` : '';
+            const fsAttr =
+              Math.abs(seg.fontSize - fs) > 0.05 ? ` font-size="${seg.fontSize.toFixed(1)}"` : '';
+            const fwAttr = seg.bold ? ' font-weight="700"' : ' font-weight="500"';
+            const fiAttr = seg.italic ? ' font-style="italic"' : '';
+            return `<tspan${dyAttr}${fsAttr}${fwAttr}${fiAttr}>${escapeXml(seg.text)}</tspan>`;
+          })
+          .join('');
+        annParts.push(
+          `<text x="${ann.x.toFixed(2)}" y="${yPos.toFixed(2)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="${fs.toFixed(1)}" fill="${baseColor}">${tspans || ' '}</text>`
+        );
+      }
     } else if (ann.type === 'arrow') {
       const c = ann.color ?? '#0f172a';
       const arrowData = computeArrowRenderData(

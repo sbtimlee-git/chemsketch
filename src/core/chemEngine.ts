@@ -557,7 +557,7 @@ export function cleanSelected2DLayout(
 
 /**
  * Clean every disconnected molecule on the canvas independently in place around its own centroid,
- * rather than repacking all molecules together as a single combined layout.
+ * then gently separate any molecules whose cleaned bounding boxes overlap so molecules never collide.
  */
 export function cleanAllMoleculesIndividually(
   graph: MoleculeGraph,
@@ -570,13 +570,106 @@ export function cleanAllMoleculesIndividually(
     const cy = graph.atoms.reduce((s, a) => s + a.y, 0) / graph.atoms.length;
     return clean2DLayout(graph, Number.isFinite(cx) ? { x: cx, y: cy } : fallbackCenter);
   }
+
+  const origAllCx = graph.atoms.reduce((s, a) => s + a.x, 0) / graph.atoms.length;
+  const origAllCy = graph.atoms.reduce((s, a) => s + a.y, 0) / graph.atoms.length;
+
   let current = graph;
+  const compIdSets: Set<string>[] = [];
   for (const comp of components) {
-    if (comp.atoms.length < 2 || comp.bonds.length === 0) continue;
     const compAtomIds = new Set(comp.atoms.map((a) => a.id));
+    compIdSets.push(compAtomIds);
+    if (comp.atoms.length < 2 || comp.bonds.length === 0) continue;
     current = cleanSelected2DLayout(current, compAtomIds, fallbackCenter);
   }
-  return current;
+
+  // Iterative Minimum-Translation-Vector AABB separation for any overlapping disconnected components
+  const pad = 26; // Guarantees >= 52px clear margin between separate molecules
+  const offsets = compIdSets.map(() => ({ dx: 0, dy: 0 }));
+
+  const getBox = (idx: number) => {
+    const ids = compIdSets[idx];
+    const off = offsets[idx];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const a of current.atoms) {
+      if (!ids.has(a.id)) continue;
+      const x = a.x + off.dx;
+      const y = a.y + off.dy;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+    return {
+      minX: minX - pad,
+      maxX: maxX + pad,
+      minY: minY - pad,
+      maxY: maxY + pad,
+      cx: (minX + maxX) / 2,
+      cy: (minY + maxY) / 2,
+    };
+  };
+
+  let movedAny = false;
+  for (let iter = 0; iter < 48; iter++) {
+    let hadOverlap = false;
+    for (let i = 0; i < compIdSets.length; i++) {
+      for (let j = i + 1; j < compIdSets.length; j++) {
+        const bi = getBox(i);
+        const bj = getBox(j);
+        const overlapX = Math.min(bi.maxX, bj.maxX) - Math.max(bi.minX, bj.minX);
+        const overlapY = Math.min(bi.maxY, bj.maxY) - Math.max(bi.minY, bj.minY);
+        if (overlapX > 0 && overlapY > 0) {
+          hadOverlap = true;
+          movedAny = true;
+          if (overlapX <= overlapY) {
+            const dir = bi.cx <= bj.cx ? -1 : 1;
+            const shift = overlapX / 2 + 2;
+            offsets[i].dx += dir * shift;
+            offsets[j].dx -= dir * shift;
+          } else {
+            const dir = bi.cy <= bj.cy ? -1 : 1;
+            const shift = overlapY / 2 + 2;
+            offsets[i].dy += dir * shift;
+            offsets[j].dy -= dir * shift;
+          }
+        }
+      }
+    }
+    if (!hadOverlap) break;
+  }
+
+  if (!movedAny) return current;
+
+  const atomShift = new Map<string, { dx: number; dy: number }>();
+  for (let i = 0; i < compIdSets.length; i++) {
+    for (const id of compIdSets[i]) {
+      atomShift.set(id, offsets[i]);
+    }
+  }
+
+  const shiftedAtoms = current.atoms.map((a) => {
+    const sh = atomShift.get(a.id);
+    return sh ? { ...a, x: a.x + sh.dx, y: a.y + sh.dy } : a;
+  });
+
+  // Re-center overall combined centroid cleanly back to original combined centroid
+  const newAllCx = shiftedAtoms.reduce((s, a) => s + a.x, 0) / shiftedAtoms.length;
+  const newAllCy = shiftedAtoms.reduce((s, a) => s + a.y, 0) / shiftedAtoms.length;
+  const recenterX = origAllCx - newAllCx;
+  const recenterY = origAllCy - newAllCy;
+
+  return {
+    ...current,
+    atoms: shiftedAtoms.map((a) => ({
+      ...a,
+      x: a.x + recenterX,
+      y: a.y + recenterY,
+    })),
+  };
 }
 
 /**

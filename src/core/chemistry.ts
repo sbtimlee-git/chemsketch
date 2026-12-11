@@ -133,7 +133,7 @@ export function splitConnectedMolecules(graph: MoleculeGraph): MoleculeGraph[] {
   }
 
   const visited = new Set<string>();
-  const parts: Array<{ graph: MoleculeGraph; cx: number; cy: number }> = [];
+  const parts: Array<{ graph: MoleculeGraph; cx: number; cy: number; minY: number; maxY: number }> = [];
 
   for (const a of graph.atoms) {
     if (visited.has(a.id)) continue;
@@ -155,9 +155,13 @@ export function splitConnectedMolecules(graph: MoleculeGraph): MoleculeGraph[] {
     const compBonds = graph.bonds.filter((bd) => compAtomSet.has(bd.from) && compAtomSet.has(bd.to));
     let cx = 0;
     let cy = 0;
+    let minY = Infinity;
+    let maxY = -Infinity;
     for (const at of compAtoms) {
       cx += at.x;
       cy += at.y;
+      minY = Math.min(minY, at.y);
+      maxY = Math.max(maxY, at.y);
     }
     cx /= compAtoms.length;
     cy /= compAtoms.length;
@@ -166,12 +170,59 @@ export function splitConnectedMolecules(graph: MoleculeGraph): MoleculeGraph[] {
       graph: { atoms: compAtoms, bonds: compBonds, name: graph.name },
       cx,
       cy,
+      minY,
+      maxY,
     });
   }
 
-  // Sort left-to-right (if roughly same column within 24px, sort top-to-bottom)
-  parts.sort((p1, p2) => (Math.abs(p1.cx - p2.cx) > 24 ? p1.cx - p2.cx : p1.cy - p2.cy));
-  return parts.map((p) => p.graph);
+  // Sort in top-left -> bottom-right reading order using visual row banding:
+  // Group molecules whose vertical spans overlap or whose centroids are within 72px into the same row,
+  // then order left-to-right within each row.
+  parts.sort((a, b) => a.cy - b.cy || a.cx - b.cx);
+  const rows: Array<{
+    items: typeof parts;
+    rowMinY: number;
+    rowMaxY: number;
+    rowCySum: number;
+  }> = [];
+
+  for (const part of parts) {
+    let matchedRow: (typeof rows)[number] | null = null;
+    for (const row of rows) {
+      const rowCy = row.rowCySum / row.items.length;
+      const vertOverlap =
+        Math.min(part.maxY, row.rowMaxY) - Math.max(part.minY, row.rowMinY);
+      const minHeight = Math.max(
+        1,
+        Math.min(part.maxY - part.minY, row.rowMaxY - row.rowMinY)
+      );
+      if (Math.abs(part.cy - rowCy) <= 68 || vertOverlap > minHeight * 0.35) {
+        matchedRow = row;
+        break;
+      }
+    }
+    if (matchedRow) {
+      matchedRow.items.push(part);
+      matchedRow.rowMinY = Math.min(matchedRow.rowMinY, part.minY);
+      matchedRow.rowMaxY = Math.max(matchedRow.rowMaxY, part.maxY);
+      matchedRow.rowCySum += part.cy;
+    } else {
+      rows.push({
+        items: [part],
+        rowMinY: part.minY,
+        rowMaxY: part.maxY,
+        rowCySum: part.cy,
+      });
+    }
+  }
+
+  rows.sort((r1, r2) => r1.rowCySum / r1.items.length - r2.rowCySum / r2.items.length);
+  const ordered: MoleculeGraph[] = [];
+  for (const row of rows) {
+    row.items.sort((a, b) => a.cx - b.cx || a.cy - b.cy);
+    for (const p of row.items) ordered.push(p.graph);
+  }
+  return ordered;
 }
 
 /**

@@ -76,6 +76,8 @@ export interface TextAnnotation {
   y: number;
   text: string;
   fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
   color?: string;
 }
 
@@ -85,6 +87,8 @@ export interface MoleculeGraph {
   atoms: Atom[];
   bonds: Bond[];
   annotations?: CanvasAnnotation[];
+  /** Custom user-dragged world-space offsets for stereo labels keyed by 'rs:<aid>', 'ez:<bid>', 'star:<aid>' */
+  stereoLabelOffsets?: Record<string, Point>;
   name?: string;
 }
 
@@ -114,6 +118,7 @@ export type MedChemScaffoldId =
 export type RingTemplateId = CoreRingTemplateId | MedChemScaffoldId;
 
 export type ToolType =
+  | 'pick'
   | 'select'
   | 'lasso'
   | 'erase'

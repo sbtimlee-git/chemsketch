@@ -191,7 +191,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
   const handleSetTool = useCallback((tool: ToolType) => {
     setActiveTool(tool);
-    if (tool === 'select' || tool === 'lasso' || tool === 'erase' || tool === 'text') {
+    if (tool === 'pick' || tool === 'select' || tool === 'lasso' || tool === 'erase' || tool === 'text') {
       setSelectedEditTool(tool);
     } else if (
       tool === 'bond-single' ||
@@ -697,6 +697,9 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         switch (e.key.toLowerCase()) {
+          case 'a':
+            handleSetTool('pick');
+            break;
           case 'v':
             handleSetTool('select');
             break;
@@ -1055,21 +1058,23 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             </button>
             <button
               type="button"
+              data-flip-horizontal
               className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
               onClick={() => handleFlip('horizontal')}
               disabled={graph.atoms.length < 2 && (graph.annotations?.length ?? 0) === 0}
               title={t.flipHorizontalTitle}
             >
-              <FlipHorizontal2 size={14} />
+              <FlipVertical2 size={14} />
             </button>
             <button
               type="button"
+              data-flip-vertical
               className={`tool-chip ${hasRotatableSelection ? 'active-soft' : ''}`}
               onClick={() => handleFlip('vertical')}
               disabled={graph.atoms.length < 2 && (graph.annotations?.length ?? 0) === 0}
               title={t.flipVerticalTitle}
             >
-              <FlipVertical2 size={14} />
+              <FlipHorizontal2 size={14} />
             </button>
           </div>
 
