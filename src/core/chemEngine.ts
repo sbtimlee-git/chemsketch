@@ -1,5 +1,6 @@
 import * as OCL from 'openchemlib';
 import { computeBasicChemistry, expandSuperatoms, splitConnectedMolecules } from './chemistry';
+import { regularizeLayoutRings } from './layoutRegularizer';
 import { fromMolfile, toMolfile } from './molfile';
 import { MoleculeGraph, MoleculeProperties, StereoLabels } from './types';
 
@@ -314,6 +315,21 @@ export function graphToSmiles(graph: MoleculeGraph): string {
   }
 }
 
+function regularizePreservingStereo(graph: MoleculeGraph): MoleculeGraph {
+  const regularized = regularizeLayoutRings(graph);
+  if (regularized === graph) return graph;
+  try {
+    const beforeSmi = graphToSmiles(graph);
+    const afterSmi = graphToSmiles(regularized);
+    if (beforeSmi && afterSmi && beforeSmi !== afterSmi) {
+      return graph;
+    }
+  } catch {
+    return graph;
+  }
+  return regularized;
+}
+
 /**
  * Parse a SMILES string and generate clean 2D coordinates onto a MoleculeGraph.
  */
@@ -332,7 +348,7 @@ export function smilesToGraph(
   }
   oclMol.inventCoordinates();
   const molfile = oclMol.toMolfile();
-  const graph = fromMolfile(molfile, centerOn);
+  const graph = regularizePreservingStereo(fromMolfile(molfile, centerOn));
   return {
     ...graph,
     name: name ?? graph.name ?? cleaned.slice(0, 32),
@@ -365,7 +381,8 @@ export function importMolOrSdf(
         oclMol.inventCoordinates();
       }
       const normalizedV2000 = oclMol.toMolfile();
-      const parsed = fromMolfile(normalizedV2000, centerOn);
+      const rawParsed = fromMolfile(normalizedV2000, centerOn);
+      const parsed = hasCoords ? rawParsed : regularizePreservingStereo(rawParsed);
       return { ...parsed, name: titleLine || parsed.name };
     }
   } catch {
@@ -376,7 +393,7 @@ export function importMolOrSdf(
 
 /**
  * Re-layout the current MoleculeGraph into clean publication-quality 2D coordinates
- * while strictly preserving wedge/dash chirality and E/Z stereochemistry.
+ * while strictly preserving wedge/dash chirality, E/Z stereochemistry, and regular ring geometry.
  */
 export function clean2DLayout(
   graph: MoleculeGraph,
@@ -388,7 +405,7 @@ export function clean2DLayout(
   oclMol.ensureHelperArrays(OCL.Molecule.cHelperParities);
   oclMol.inventCoordinates();
   const cleanedMol = oclMol.toMolfile();
-  const laidOut = fromMolfile(cleanedMol, centerOn);
+  const laidOut = regularizePreservingStereo(fromMolfile(cleanedMol, centerOn));
   return { ...laidOut, annotations: graph.annotations, name: graph.name };
 }
 
@@ -423,7 +440,7 @@ export function cleanSelected2DLayout(
   oclMol.ensureHelperArrays(OCL.Molecule.cHelperParities);
   oclMol.inventCoordinates();
   const cleanedMol = oclMol.toMolfile();
-  const laidOut = fromMolfile(cleanedMol, { x: oldCx, y: oldCy });
+  const laidOut = regularizePreservingStereo(fromMolfile(cleanedMol, { x: oldCx, y: oldCy }));
 
   if (laidOut.atoms.length < expandedSub.atoms.length) {
     return graph;

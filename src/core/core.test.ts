@@ -1520,4 +1520,105 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(svg).toContain('<path');
     expect(svg).not.toContain('NaN');
   });
+
+  it('keeps all rings strictly regular and clash-free after smilesToGraph & clean2DLayout on bulky trityl/quaternary molecules while preserving (R)/(S) stereochemistry', () => {
+    const cases: Array<{ name: string; smiles: string; expectedStereo?: 'R' | 'S' }> = [
+      {
+        name: 'Boc-Cys(Mmt)-OH',
+        smiles: 'COc1ccc(cc1)C(c2ccccc2)(c3ccccc3)SC[C@H](NC(=O)OC(C)(C)C)C(=O)O',
+        expectedStereo: 'R',
+      },
+      { name: 'Trityl-Cl', smiles: 'ClC(c1ccccc1)(c2ccccc2)c3ccccc3' },
+      { name: 'Tetraphenylmethane', smiles: 'c1ccc(cc1)C(c2ccccc2)(c3ccccc3)c4ccccc4' },
+      { name: 'Ph3P=O', smiles: 'O=P(c1ccccc1)(c2ccccc2)c3ccccc3' },
+      { name: 'Naphthyl-trityl', smiles: 'COc1ccc(cc1)C(c2cccc3ccccc23)(c4ccccc4)SC' },
+      {
+        name: 'DMT-dT',
+        smiles: 'COc1ccc(C(OC[C@H]2O[C@H](C[C@@H]2O)n3cc(C)c(=O)[nH]c3=O)(c4ccccc4)c5ccc(OC)cc5)cc1',
+      },
+    ];
+
+    for (const tc of cases) {
+      const g = clean2DLayout(smilesToGraph(tc.smiles, tc.name));
+      const pos = new Map(g.atoms.map((a) => [a.id, a]));
+      const adj = new Map<string, string[]>();
+      for (const a of g.atoms) adj.set(a.id, []);
+      for (const b of g.bonds) {
+        adj.get(b.from)!.push(b.to);
+        adj.get(b.to)!.push(b.from);
+      }
+
+      // Check every 6-membered ring in the molecule has exact regular lengths and 120° interior angles
+      const seen6 = new Set<string>();
+      for (const b of g.bonds) {
+        // BFS shortest cycle of length 6 containing b
+        const parent = new Map<string, string | null>([[b.from, null]]);
+        const q = [b.from];
+        while (q.length > 0) {
+          const u = q.shift()!;
+          for (const v of adj.get(u)!) {
+            if ((u === b.from && v === b.to) || (u === b.to && v === b.from)) continue;
+            if (parent.has(v)) continue;
+            parent.set(v, u);
+            if (v === b.to) break;
+            q.push(v);
+          }
+        }
+        if (parent.has(b.to)) {
+          const cyc: string[] = [];
+          let cur: string | null = b.to;
+          while (cur) {
+            cyc.push(cur);
+            cur = parent.get(cur) ?? null;
+          }
+          if (cyc.length === 6) {
+            const sig = [...cyc].sort().join(',');
+            if (seen6.has(sig)) continue;
+            seen6.add(sig);
+            const lens: number[] = [];
+            for (let i = 0; i < 6; i++) {
+              const pPrev = pos.get(cyc[(i + 5) % 6])!;
+              const pCur = pos.get(cyc[i])!;
+              const pNext = pos.get(cyc[(i + 1) % 6])!;
+              lens.push(Math.hypot(pNext.x - pCur.x, pNext.y - pCur.y));
+              const v1x = pPrev.x - pCur.x;
+              const v1y = pPrev.y - pCur.y;
+              const v2x = pNext.x - pCur.x;
+              const v2y = pNext.y - pCur.y;
+              const cosA = Math.max(
+                -1,
+                Math.min(1, (v1x * v2x + v1y * v2y) / (Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y)))
+              );
+              const deg = (Math.acos(cosA) * 180) / Math.PI;
+              expect(Math.abs(deg - 120)).toBeLessThan(0.5);
+            }
+            const avgL = lens.reduce((s, l) => s + l, 0) / 6;
+            for (const l of lens) {
+              expect(Math.abs(l - avgL) / avgL).toBeLessThan(0.01);
+            }
+          }
+        }
+      }
+      expect(seen6.size).toBeGreaterThanOrEqual(3);
+
+      // Verify zero severe atom-atom steric collisions
+      const bonded = new Set(g.bonds.map((b) => (b.from < b.to ? `${b.from}|${b.to}` : `${b.to}|${b.from}`)));
+      let minNonBonded = Infinity;
+      for (let i = 0; i < g.atoms.length; i++) {
+        for (let j = i + 1; j < g.atoms.length; j++) {
+          const a = g.atoms[i];
+          const b = g.atoms[j];
+          const k = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+          if (bonded.has(k)) continue;
+          minNonBonded = Math.min(minNonBonded, Math.hypot(a.x - b.x, a.y - b.y));
+        }
+      }
+      expect(minNonBonded).toBeGreaterThan(28); // >= 0.66 * BOND_LENGTH (42px)
+
+      if (tc.expectedStereo) {
+        const props = computeFullProperties(g);
+        expect(Object.values(props.stereo.atomStereo)).toContain(tc.expectedStereo);
+      }
+    }
+  });
 });
