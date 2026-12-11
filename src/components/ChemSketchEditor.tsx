@@ -48,7 +48,9 @@ import {
   ExportPayload,
   Language,
   MoleculeGraph,
+  MoleculeStereoPrefs,
   RingTemplateId,
+  StereoLabels,
   ToolType,
 } from '../core/types';
 import { ExportModal, ImportModal } from './ImportExportModals';
@@ -141,8 +143,9 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   const [selectedGroup, setSelectedGroup] = useState<string>('COOH');
   const [selectedRing, setSelectedRing] = useState<RingTemplateId>('benzene');
   const [useCpkColors, setUseCpkColors] = useState(true);
-  const [showStereoLabels, setShowStereoLabels] = useState(true);
-  const [showChiralAsterisks, setShowChiralAsterisks] = useState(false);
+  const [molStereoPrefs, setMolStereoPrefs] = useState<
+    Array<{ atomIds: string[]; prefs: MoleculeStereoPrefs }>
+  >([]);
   const [viewport, setViewport] = useState<ViewportState>({ panX: 0, panY: 0, zoom: 1 });
   const [selectedAtomIds, setSelectedAtomIds] = useState<Set<string>>(new Set());
   const [selectedBondIds, setSelectedBondIds] = useState<Set<string>>(new Set());
@@ -297,6 +300,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   const loadSmiles = useCallback(
     (smi: string, name?: string) => {
       const loaded = smilesToGraph(smi, name, { x: 420, y: 280 });
+      setMolStereoPrefs([]);
       commitGraph(loaded);
       setTimeout(() => fitToView(loaded), 10);
       showToast(t.toastLoaded(loaded.name ?? 'Molecule'));
@@ -307,6 +311,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   const loadMolfile = useCallback(
     (molText: string) => {
       const loaded = importMolOrSdf(molText, { x: 420, y: 280 });
+      setMolStereoPrefs([]);
       commitGraph(loaded);
       setTimeout(() => fitToView(loaded), 10);
       showToast(t.toastLoadedMol);
@@ -320,12 +325,19 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
       if (!Array.isArray(parsed.atoms) || !Array.isArray(parsed.bonds)) {
         throw new Error(lang === 'ko' ? '유효한 ChemSketch JSON 형식이 아닙니다.' : 'Invalid ChemSketch JSON format.');
       }
+      setMolStereoPrefs([]);
       commitGraph(parsed);
       setTimeout(() => fitToView(parsed), 10);
       showToast(t.toastLoadedJson);
     },
     [commitGraph, fitToView, showToast, lang, t]
   );
+
+  useEffect(() => {
+    if (graph.atoms.length === 0) {
+      setMolStereoPrefs([]);
+    }
+  }, [graph.atoms.length]);
 
   // Initial structure loading (prop -> URL ?smiles= -> localStorage autosave)
   const initializedRef = useRef(false);
@@ -425,6 +437,84 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
       stereo: { atomStereo, bondStereo, chiralAtomIds: Array.from(chiralAtomIdSet) },
     };
   }, [graph, moleculeComponents]);
+
+  const getMolStereoPrefs = useCallback(
+    (atomIds: string[]): MoleculeStereoPrefs => {
+      if (atomIds.length > 0 && molStereoPrefs.length > 0) {
+        const set = new Set(atomIds);
+        let bestOverlap = 0;
+        let bestPrefs: MoleculeStereoPrefs | null = null;
+        for (const entry of molStereoPrefs) {
+          let overlap = 0;
+          for (const id of entry.atomIds) {
+            if (set.has(id)) overlap++;
+          }
+          if (overlap > bestOverlap) {
+            bestOverlap = overlap;
+            bestPrefs = entry.prefs;
+          }
+        }
+        if (bestPrefs) return bestPrefs;
+      }
+      return { showRS: true, showEZ: true, showAsterisk: false };
+    },
+    [molStereoPrefs]
+  );
+
+  const toggleMolStereoPref = useCallback(
+    (atomIds: string[], field: keyof MoleculeStereoPrefs) => {
+      if (atomIds.length === 0) return;
+      const targetSet = new Set(atomIds);
+      const validAtomSet = new Set(graph.atoms.map((a) => a.id));
+      setMolStereoPrefs((prev) => {
+        // Find current prefs for this molecule (highest atom-ID overlap)
+        let bestOverlap = 0;
+        let current: MoleculeStereoPrefs = { showRS: true, showEZ: true, showAsterisk: false };
+        for (const entry of prev) {
+          let overlap = 0;
+          for (const id of entry.atomIds) {
+            if (targetSet.has(id)) overlap++;
+          }
+          if (overlap > bestOverlap) {
+            bestOverlap = overlap;
+            current = entry.prefs;
+          }
+        }
+        const nextPrefs: MoleculeStereoPrefs = {
+          ...current,
+          [field]: !current[field],
+        };
+        // Remove target atoms from any other entries (handles split molecules cleanly) & prune dead atoms
+        const remaining = prev
+          .map((entry) => ({
+            ...entry,
+            atomIds: entry.atomIds.filter((id) => validAtomSet.has(id) && !targetSet.has(id)),
+          }))
+          .filter((entry) => entry.atomIds.length > 0);
+        return [...remaining, { atomIds: [...atomIds], prefs: nextPrefs }];
+      });
+    },
+    [graph.atoms]
+  );
+
+  const visibleStereoLabels: StereoLabels = useMemo(() => {
+    const atomStereo: Record<string, 'R' | 'S'> = {};
+    const bondStereo: Record<string, 'E' | 'Z'> = {};
+    const chiralAtomIds: string[] = [];
+    for (const comp of moleculeComponents) {
+      const prefs = getMolStereoPrefs(comp.atomIds);
+      if (prefs.showRS) {
+        Object.assign(atomStereo, comp.properties.stereo.atomStereo);
+      }
+      if (prefs.showEZ) {
+        Object.assign(bondStereo, comp.properties.stereo.bondStereo);
+      }
+      if (prefs.showAsterisk) {
+        chiralAtomIds.push(...comp.properties.stereo.chiralAtomIds);
+      }
+    }
+    return { atomStereo, bondStereo, chiralAtomIds };
+  }, [moleculeComponents, getMolStereoPrefs]);
 
   const exportPayload: ExportPayload = useMemo(() => {
     const molfile = toMolfile(graph);
@@ -528,9 +618,9 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         useCpkColors,
         transparent: true,
         scale: 3,
-        stereoLabels: properties.stereo,
-        showStereoLabels,
-        showChiralAsterisks,
+        stereoLabels: visibleStereoLabels,
+        showStereoLabels: true,
+        showChiralAsterisks: true,
       }).then((blob) => {
         clipEntry.pngByteSize = blob.size;
         return blob;
@@ -547,7 +637,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     } else {
       showToast(t.toastPngUnsupported);
     }
-  }, [getCopySubGraph, useCpkColors, showStereoLabels, showChiralAsterisks, properties.stereo, showToast, t]);
+  }, [getCopySubGraph, useCpkColors, visibleStereoLabels, showToast, t]);
 
   const copyStructureAsMol = useCallback(() => {
     const target = getCopySubGraph();
@@ -1301,9 +1391,9 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             selectedRing={selectedRing}
             selectedArrowStyle={selectedArrowStyle}
             useCpkColors={useCpkColors}
-            showStereoLabels={showStereoLabels}
-            showChiralAsterisks={showChiralAsterisks}
-            stereoLabels={properties.stereo}
+            showStereoLabels={true}
+            showChiralAsterisks={true}
+            stereoLabels={visibleStereoLabels}
             valenceWarnings={properties.valenceWarnings}
             viewport={viewport}
             selectedAtomIds={selectedAtomIds}
@@ -1326,10 +1416,8 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         <PropertiesPanel
           lang={lang}
           components={moleculeComponents}
-          showStereoLabels={showStereoLabels}
-          onToggleStereoLabels={() => setShowStereoLabels((v) => !v)}
-          showChiralAsterisks={showChiralAsterisks}
-          onToggleChiralAsterisks={() => setShowChiralAsterisks((v) => !v)}
+          getMolStereoPrefs={getMolStereoPrefs}
+          onToggleMolStereoPref={toggleMolStereoPref}
           onSelectComponent={(atomIds, bondIds) => {
             setSelectedAtomIds(new Set(atomIds));
             setSelectedBondIds(new Set(bondIds));
@@ -1358,9 +1446,9 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           graph={graph}
           payload={exportPayload}
           useCpkColors={useCpkColors}
-          stereoLabels={properties.stereo}
-          showStereoLabels={showStereoLabels}
-          showChiralAsterisks={showChiralAsterisks}
+          stereoLabels={visibleStereoLabels}
+          showStereoLabels={true}
+          showChiralAsterisks={true}
           isEmbedded={isEmbedded}
           onSendToHost={handleSendToHost}
           onClose={() => setShowExport(false)}

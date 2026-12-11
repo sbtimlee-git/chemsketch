@@ -129,6 +129,8 @@ export interface TranslationBundle {
   inlineTextHint: string;
   rsShowBtn: string;
   rsShowingBtn: string;
+  ezShowBtn: string;
+  ezToggleTitle: string;
   stereoCenterLabel: string;
   editorAtomFormulaTitle: string;
   editorArrowTitle: string;
@@ -168,6 +170,7 @@ export interface TranslationBundle {
   mwLabel: string;
   exactMassLabel: string;
   chiralCenterCount: (n: number) => string;
+  chiralCountBadge: (n: number) => string;
   chiralShowBtn: string;
   chiralShowingBtn: string;
   chiralToggleTooltip: string;
@@ -278,7 +281,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     colorPickerHeader: '선택 영역 색상',
     colorCustomLabel: '사용자 지정',
     colorReset: '기본색 복원',
-    rsToggleTitle: 'IUPAC CIP 입체 표기 (R)/(S) 및 (E)/(Z) 표시 토글',
+    rsToggleTitle: '이 분자의 (R)/(S) 입체 표기 표시 토글',
     chiralStarToggleTitle: 'Chiral Center 별표(*) 표시 토글',
     examples: '예시 ▾',
     copy: '복사 ▾',
@@ -373,6 +376,8 @@ export const I18N: Record<Language, TranslationBundle> = {
     inlineTextHint: 'Enter: 줄바꿈 · Esc / 바깥 클릭: 완료',
     rsShowBtn: 'R/S',
     rsShowingBtn: 'R/S',
+    ezShowBtn: 'E/Z',
+    ezToggleTitle: '이 분자의 (E)/(Z) 이성질체 표기 표시 토글',
     stereoCenterLabel: '입체 표기',
     editorAtomFormulaTitle: '화학식 / 작용기 입력',
     editorArrowTitle: '반응 조건 편집 (화살표 위/아래)',
@@ -432,9 +437,10 @@ export const I18N: Record<Language, TranslationBundle> = {
     mwLabel: '분자량 (MW)',
     exactMassLabel: '정확 질량 (Exact)',
     chiralCenterCount: (n) => `Chiral Center ${n}개`,
+    chiralCountBadge: (n) => `${n}개`,
     chiralShowBtn: '*',
     chiralShowingBtn: '*',
-    chiralToggleTooltip: '캔버스의 모든 Chiral Center 옆에 별표(*) 표시 토글',
+    chiralToggleTooltip: '이 분자의 Chiral Center 옆에 별표(*) 표시 토글',
     statHeavy: 'Heavy',
     statBonds: '결합',
     statRings: '고리',
@@ -540,7 +546,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     colorPickerHeader: 'Selection Color',
     colorCustomLabel: 'Custom',
     colorReset: 'Reset Default',
-    rsToggleTitle: 'Toggle IUPAC CIP (R)/(S) and (E)/(Z) stereo labels',
+    rsToggleTitle: 'Toggle (R)/(S) stereo labels for this molecule',
     chiralStarToggleTitle: 'Toggle Chiral Center asterisks (*)',
     examples: 'Examples ▾',
     copy: 'Copy ▾',
@@ -635,6 +641,8 @@ export const I18N: Record<Language, TranslationBundle> = {
     inlineTextHint: 'Enter: new line · Esc / click outside: done',
     rsShowBtn: 'R/S',
     rsShowingBtn: 'R/S',
+    ezShowBtn: 'E/Z',
+    ezToggleTitle: 'Toggle (E)/(Z) isomer labels for this molecule',
     stereoCenterLabel: 'Stereo',
     editorAtomFormulaTitle: 'Enter Chemical Formula / Group',
     editorArrowTitle: 'Edit Reaction Conditions (Above / Below)',
@@ -694,9 +702,10 @@ export const I18N: Record<Language, TranslationBundle> = {
     mwLabel: 'Mol. Weight (MW)',
     exactMassLabel: 'Exact Mass',
     chiralCenterCount: (n) => `${n} Chiral Center${n === 1 ? '' : 's'}`,
+    chiralCountBadge: (n) => `${n}`,
     chiralShowBtn: '*',
     chiralShowingBtn: '*',
-    chiralToggleTooltip: 'Toggle asterisk (*) beside every chiral center on the canvas',
+    chiralToggleTooltip: 'Toggle asterisk (*) beside chiral centers in this molecule',
     statHeavy: 'Heavy',
     statBonds: 'Bonds',
     statRings: 'Rings',

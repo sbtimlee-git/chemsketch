@@ -9,15 +9,19 @@ import {
   MoleculeComponentEntry,
 } from '../core/chemEngine';
 import { I18N } from '../core/i18n';
-import { Language, MoleculeProperties } from '../core/types';
+import { Language, MoleculeProperties, MoleculeStereoPrefs } from '../core/types';
+
+const DEFAULT_STEREO_PREFS: MoleculeStereoPrefs = {
+  showRS: true,
+  showEZ: true,
+  showAsterisk: false,
+};
 
 interface PropertiesPanelProps {
   lang: Language;
   components: MoleculeComponentEntry[];
-  showStereoLabels: boolean;
-  onToggleStereoLabels: () => void;
-  showChiralAsterisks: boolean;
-  onToggleChiralAsterisks: () => void;
+  getMolStereoPrefs: (atomIds: string[]) => MoleculeStereoPrefs;
+  onToggleMolStereoPref: (atomIds: string[], field: keyof MoleculeStereoPrefs) => void;
   onSelectComponent?: (atomIds: string[], bondIds: string[]) => void;
 }
 
@@ -43,10 +47,8 @@ interface MoleculePropertyCardProps {
   title: string;
   properties: MoleculeProperties;
   isMulti: boolean;
-  showStereoLabels: boolean;
-  onToggleStereoLabels: () => void;
-  showChiralAsterisks: boolean;
-  onToggleChiralAsterisks: () => void;
+  stereoPrefs: MoleculeStereoPrefs;
+  onToggleStereoPref: (field: keyof MoleculeStereoPrefs) => void;
   onFocusClick?: () => void;
 }
 
@@ -55,10 +57,8 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
   title,
   properties,
   isMulti,
-  showStereoLabels,
-  onToggleStereoLabels,
-  showChiralAsterisks,
-  onToggleChiralAsterisks,
+  stereoPrefs,
+  onToggleStereoPref,
   onFocusClick,
 }) => {
   const t = I18N[lang];
@@ -356,45 +356,50 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
       {/* Expandable Detailed Section (Chiral/Stereo Controls, Stats Grid, Warnings, SMILES, IUPAC/CAS) */}
       {detailsExpanded && (
         <div className="mol-details-collapse" data-mol-details>
-          {/* Consolidated Stereo & Chiral Center Controls (R/S + large * toggle) */}
+          {/* Per-Molecule Stereo Controls: independent R/S, E/Z, and * N개 buttons */}
           {hasAnyStereo && (
             <div className="chiral-center-bar">
-              <div className="chiral-center-info">
-                <span className="chiral-star-dot">*</span>
-                <span>
-                  <strong>
-                    {chiralCenterCount > 0
-                      ? t.chiralCenterCount(chiralCenterCount)
-                      : `${t.stereoCenterLabel} (E/Z: ${ezCount})`}
-                  </strong>
-                </span>
-              </div>
               <div className="stereo-toggle-group">
-                <button
-                  type="button"
-                  data-rs-toggle
-                  className={`rs-toggle-btn ${showStereoLabels ? 'active' : ''}`}
-                  onClick={onToggleStereoLabels}
-                  aria-pressed={showStereoLabels}
-                  title={t.rsToggleTitle}
-                >
-                  {showStereoLabels ? t.rsShowingBtn : t.rsShowBtn}
-                </button>
-                {chiralCenterCount > 0 && (
+                {chiralCount > 0 && (
                   <button
                     type="button"
-                    data-chiral-toggle
-                    className={`chiral-toggle-btn ${showChiralAsterisks ? 'active' : ''}`}
-                    onClick={onToggleChiralAsterisks}
-                    aria-pressed={showChiralAsterisks}
-                    title={t.chiralToggleTooltip}
+                    data-rs-toggle
+                    className={`rs-toggle-btn ${stereoPrefs.showRS ? 'active' : ''}`}
+                    onClick={() => onToggleStereoPref('showRS')}
+                    aria-pressed={stereoPrefs.showRS}
+                    title={t.rsToggleTitle}
                   >
-                    <span className="chiral-star-glyph">
-                      {showChiralAsterisks ? t.chiralShowingBtn : t.chiralShowBtn}
-                    </span>
+                    {stereoPrefs.showRS ? t.rsShowingBtn : t.rsShowBtn}
+                  </button>
+                )}
+                {ezCount > 0 && (
+                  <button
+                    type="button"
+                    data-ez-toggle
+                    className={`ez-toggle-btn ${stereoPrefs.showEZ ? 'active' : ''}`}
+                    onClick={() => onToggleStereoPref('showEZ')}
+                    aria-pressed={stereoPrefs.showEZ}
+                    title={t.ezToggleTitle}
+                  >
+                    {t.ezShowBtn}
                   </button>
                 )}
               </div>
+              {chiralCenterCount > 0 && (
+                <button
+                  type="button"
+                  data-chiral-toggle
+                  className={`chiral-toggle-btn ${stereoPrefs.showAsterisk ? 'active' : ''}`}
+                  onClick={() => onToggleStereoPref('showAsterisk')}
+                  aria-pressed={stereoPrefs.showAsterisk}
+                  title={t.chiralToggleTooltip}
+                >
+                  <span className="chiral-star-glyph">*</span>
+                  <span className="chiral-count-text">
+                    {t.chiralCountBadge(chiralCenterCount)}
+                  </span>
+                </button>
+              )}
             </div>
           )}
 
@@ -573,10 +578,8 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
 export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   lang,
   components,
-  showStereoLabels,
-  onToggleStereoLabels,
-  showChiralAsterisks,
-  onToggleChiralAsterisks,
+  getMolStereoPrefs,
+  onToggleMolStereoPref,
   onSelectComponent,
 }) => {
   const t = I18N[lang];
@@ -599,10 +602,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           title={t.propsTitle}
           properties={EMPTY_PROPS}
           isMulti={false}
-          showStereoLabels={showStereoLabels}
-          onToggleStereoLabels={onToggleStereoLabels}
-          showChiralAsterisks={showChiralAsterisks}
-          onToggleChiralAsterisks={onToggleChiralAsterisks}
+          stereoPrefs={DEFAULT_STEREO_PREFS}
+          onToggleStereoPref={() => {}}
         />
       ) : (
         components.map((entry) => (
@@ -612,10 +613,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             title={isMulti ? t.molCardTitle(entry.index) : t.propsTitle}
             properties={entry.properties}
             isMulti={isMulti}
-            showStereoLabels={showStereoLabels}
-            onToggleStereoLabels={onToggleStereoLabels}
-            showChiralAsterisks={showChiralAsterisks}
-            onToggleChiralAsterisks={onToggleChiralAsterisks}
+            stereoPrefs={getMolStereoPrefs(entry.atomIds)}
+            onToggleStereoPref={(field) => onToggleMolStereoPref(entry.atomIds, field)}
             onFocusClick={
               onSelectComponent
                 ? () => onSelectComponent(entry.atomIds, entry.bondIds)

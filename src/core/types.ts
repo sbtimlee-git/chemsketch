@@ -160,6 +160,12 @@ export interface StereoLabels {
   chiralAtomIds: string[];
 }
 
+export interface MoleculeStereoPrefs {
+  showRS: boolean;
+  showEZ: boolean;
+  showAsterisk: boolean;
+}
+
 export interface MoleculeProperties {
   formula: string;
   formulaParts: FormulaPart[];
