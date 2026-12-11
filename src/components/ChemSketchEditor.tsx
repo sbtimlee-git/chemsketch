@@ -124,8 +124,12 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     }
   }, [paletteExpanded]);
 
-  const [history, setHistory] = useState<MoleculeGraph[]>([EMPTY_GRAPH]);
-  const [historyIdx, setHistoryIdx] = useState(0);
+  const [historyState, setHistoryState] = useState<{ stack: MoleculeGraph[]; idx: number }>({
+    stack: [EMPTY_GRAPH],
+    idx: 0,
+  });
+  const history = historyState.stack;
+  const historyIdx = historyState.idx;
   const graph = history[historyIdx];
 
   const [activeTool, setActiveTool] = useState<ToolType>('bond-single');
@@ -216,20 +220,27 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     };
   }, [viewport]);
 
-  const commitGraph = useCallback(
-    (next: MoleculeGraph) => {
-      setHistory((prev) => {
-        const sliced = prev.slice(0, historyIdx + 1);
-        const updated = [...sliced, next];
-        if (updated.length > MAX_HISTORY) {
-          updated.shift();
-        }
-        setHistoryIdx(updated.length - 1);
-        return updated;
-      });
-    },
-    [historyIdx]
-  );
+  const commitGraph = useCallback((next: MoleculeGraph) => {
+    setHistoryState((prev) => {
+      const sliced = prev.stack.slice(0, prev.idx + 1);
+      const updated = [...sliced, next];
+      if (updated.length > MAX_HISTORY) {
+        updated.shift();
+      }
+      return { stack: updated, idx: updated.length - 1 };
+    });
+  }, []);
+
+  const revertLastCommit = useCallback((expectedPrevGraph?: MoleculeGraph) => {
+    setHistoryState((prev) => {
+      if (prev.idx <= 0) return prev;
+      if (expectedPrevGraph && prev.stack[prev.idx - 1] !== expectedPrevGraph) {
+        return prev;
+      }
+      const truncated = prev.stack.slice(0, prev.idx);
+      return { stack: truncated, idx: truncated.length - 1 };
+    });
+  }, []);
 
   const fitToView = useCallback((targetGraph: MoleculeGraph) => {
     const rect = canvasAreaRef.current?.getBoundingClientRect();
@@ -329,15 +340,13 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     try {
       if (initialMolfile) {
         const g = importMolOrSdf(initialMolfile, { x: 420, y: 280 });
-        setHistory([g]);
-        setHistoryIdx(0);
+        setHistoryState({ stack: [g], idx: 0 });
         setTimeout(() => fitToView(g), 30);
         return;
       }
       if (startSmiles) {
         const g = smilesToGraph(startSmiles, urlName, { x: 420, y: 280 });
-        setHistory([g]);
-        setHistoryIdx(0);
+        setHistoryState({ stack: [g], idx: 0 });
         setTimeout(() => fitToView(g), 30);
         return;
       }
@@ -347,8 +356,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           const parsed = JSON.parse(saved) as MoleculeGraph;
           if (Array.isArray(parsed.atoms) && Array.isArray(parsed.bonds)) {
             if (parsed.atoms.length > 0 || (parsed.annotations?.length ?? 0) > 0) {
-              setHistory([parsed]);
-              setHistoryIdx(0);
+              setHistoryState({ stack: [parsed], idx: 0 });
               setTimeout(() => fitToView(parsed), 30);
             }
           }
@@ -470,12 +478,12 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   const canRedo = historyIdx < history.length - 1;
 
   const undo = useCallback(() => {
-    setHistoryIdx((idx) => Math.max(0, idx - 1));
+    setHistoryState((prev) => ({ ...prev, idx: Math.max(0, prev.idx - 1) }));
   }, []);
 
   const redo = useCallback(() => {
-    setHistoryIdx((idx) => Math.min(history.length - 1, idx + 1));
-  }, [history.length]);
+    setHistoryState((prev) => ({ ...prev, idx: Math.min(prev.stack.length - 1, prev.idx + 1) }));
+  }, []);
 
   const getCopySubGraph = useCallback((): { atoms: Atom[]; bonds: Bond[]; subGraph: MoleculeGraph } | null => {
     if (graph.atoms.length === 0) return null;
@@ -918,9 +926,10 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             placeholder={t.molNamePlaceholder}
             onChange={(e) => {
               const nextName = e.target.value;
-              setHistory((prev) =>
-                prev.map((g, i) => (i === historyIdx ? { ...g, name: nextName } : g))
-              );
+              setHistoryState((prev) => ({
+                ...prev,
+                stack: prev.stack.map((g, i) => (i === prev.idx ? { ...g, name: nextName } : g)),
+              }));
             }}
           />
         </div>
@@ -1304,6 +1313,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             onViewportChange={setViewport}
             onToolChange={handleSetTool}
             onCommitGraph={commitGraph}
+            onRevertLastCommit={revertLastCommit}
           />
           <div className="status-bar">
             <span>{t.toolHints[activeTool]}</span>

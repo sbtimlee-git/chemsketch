@@ -4,7 +4,6 @@ import {
   Eraser,
   Expand,
   LayoutGrid,
-  MousePointer2,
   PanelLeftClose,
   Type,
 } from 'lucide-react';
@@ -27,6 +26,7 @@ import {
   BondSingleIcon,
   BondTripleIcon,
   BondWedgeIcon,
+  BoxSelectIcon,
   ChainIcon,
   LassoIcon,
   RingIcon,
@@ -126,7 +126,7 @@ interface LeftPaletteFlyoutsProps {
 function renderEditIcon(id: EditToolId) {
   switch (id) {
     case 'select':
-      return <MousePointer2 size={16} />;
+      return <BoxSelectIcon />;
     case 'lasso':
       return <LassoIcon />;
     case 'erase':

@@ -1,6 +1,16 @@
 import React from 'react';
 import { RingTemplateId } from '../core/types';
 
+export const BoxSelectIcon: React.FC = () => (
+  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3.2" y="3.8" width="13.6" height="12.4" rx="1" strokeDasharray="2.6 2.1" />
+    <rect x="2" y="2.6" width="2.4" height="2.4" rx="0.4" fill="currentColor" stroke="none" />
+    <rect x="15.6" y="2.6" width="2.4" height="2.4" rx="0.4" fill="currentColor" stroke="none" />
+    <rect x="2" y="15" width="2.4" height="2.4" rx="0.4" fill="currentColor" stroke="none" />
+    <rect x="15.6" y="15" width="2.4" height="2.4" rx="0.4" fill="currentColor" stroke="none" />
+  </svg>
+);
+
 export const LassoIcon: React.FC = () => (
   <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
     <path d="M 6 13.5 C 2.5 12 2.5 6.5 6.8 4.5 C 11 2.5 17 4.2 17 8.8 C 17 12.6 12.6 14.6 8.2 14.1" strokeDasharray="2.6 2.1" />

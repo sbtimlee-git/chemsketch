@@ -102,6 +102,21 @@ interface SketchCanvasProps {
   onViewportChange: (vp: ViewportState) => void;
   onToolChange: (tool: ToolType) => void;
   onCommitGraph: (next: MoleculeGraph) => void;
+  onRevertLastCommit?: (expectedPrevGraph?: MoleculeGraph) => void;
+}
+
+interface SingleClickSnapshot {
+  timestamp: number;
+  clientX: number;
+  clientY: number;
+  worldPt: Point;
+  preGraph: MoleculeGraph;
+  preSelectedAtomIds: Set<string>;
+  preSelectedBondIds: Set<string>;
+  preSelectedAnnIds: Set<string>;
+  committedGraph: boolean;
+  changedSelection: boolean;
+  hasDblClickTarget: boolean;
 }
 
 interface BondDragState {
@@ -273,12 +288,16 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   onViewportChange,
   onToolChange,
   onCommitGraph,
+  onRevertLastCommit,
 }) => {
   const t = I18N[lang];
   const svgRef = useRef<SVGSVGElement | null>(null);
   const eraseDragRef = useRef<EraseDragState | null>(null);
   const directTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const textEditorOpenedAtRef = useRef<number>(0);
+  const lastSingleClickRef = useRef<SingleClickSnapshot | null>(null);
+  const pendingDblClickRef = useRef<SingleClickSnapshot | null>(null);
+  const suppressNextNativeDblClickRef = useRef<number>(0);
   const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
   const [hoveredAtomId, setHoveredAtomId] = useState<string | null>(null);
   const [hoveredBondId, setHoveredBondId] = useState<string | null>(null);
@@ -673,6 +692,68 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     setAnnEditor(null);
   };
 
+  const commitGraphTracked = (next: MoleculeGraph) => {
+    if (lastSingleClickRef.current) {
+      lastSingleClickRef.current.committedGraph = true;
+    }
+    onCommitGraph(next);
+  };
+
+  const selectTracked = (atoms: Set<string>, bonds: Set<string>, anns?: Set<string>) => {
+    if (lastSingleClickRef.current) {
+      lastSingleClickRef.current.changedSelection = true;
+    }
+    onSelectionChange(atoms, bonds, anns);
+  };
+
+  const openDoubleClickTarget = (worldPt: Point, baseGraph: MoleculeGraph): boolean => {
+    const hitAtom = findNearestAtom(worldPt, baseGraph.atoms, ATOM_HIT_RADIUS);
+    if (hitAtom) {
+      if (hitAtom.superatom && activeTool !== 'text') {
+        onCommitGraph(expandSingleSuperatom(baseGraph, hitAtom.id));
+        return true;
+      }
+      const prefill = hitAtom.superatom
+        ? FUNCTIONAL_GROUPS[hitAtom.superatom]?.id ?? hitAtom.superatom
+        : hitAtom.element !== 'C' || hitAtom.showLabel
+        ? hitAtom.element
+        : '';
+      textEditorOpenedAtRef.current = performance.now();
+      setAnnEditor({
+        mode: 'atom-formula',
+        atomId: hitAtom.id,
+        worldPos: { x: hitAtom.x, y: hitAtom.y },
+        text: prefill,
+        textBelow: '',
+      });
+      return true;
+    }
+    const hitAnn = findNearestAnnotation(worldPt, baseGraph.annotations);
+    if (hitAnn?.type === 'text') {
+      textEditorOpenedAtRef.current = performance.now();
+      setAnnEditor({
+        mode: 'edit-text',
+        annId: hitAnn.id,
+        worldPos: { x: hitAnn.x, y: hitAnn.y },
+        text: hitAnn.text,
+        textBelow: '',
+      });
+      return true;
+    }
+    if (hitAnn?.type === 'arrow') {
+      textEditorOpenedAtRef.current = performance.now();
+      setAnnEditor({
+        mode: 'edit-arrow',
+        annId: hitAnn.id,
+        worldPos: { x: (hitAnn.x1 + hitAnn.x2) / 2, y: (hitAnn.y1 + hitAnn.y2) / 2 },
+        text: hitAnn.labelAbove ?? '',
+        textBelow: hitAnn.labelBelow ?? '',
+      });
+      return true;
+    }
+    return false;
+  };
+
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button === 2) return;
     if (annEditor) {
@@ -683,6 +764,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     }
 
     if (e.button === 1 || (e.button === 0 && spacePressed)) {
+      lastSingleClickRef.current = null;
       (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
       setPanDrag({
         startClientX: e.clientX,
@@ -695,15 +777,36 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
     if (e.button !== 0) return;
 
+    const now = performance.now();
     const worldPt = clientToWorld(e.clientX, e.clientY);
+
+    // Zero-latency double-click isolation:
+    // If Click 2 lands rapidly on the same double-clickable target (atom, text, or arrow),
+    // suppress Click 2's tool action completely and schedule Click 1 rollback + text editor on pointerUp.
+    if (activeTool !== 'text' && activeTool !== 'erase') {
+      const prevClick = lastSingleClickRef.current;
+      if (
+        prevClick &&
+        prevClick.hasDblClickTarget &&
+        now - prevClick.timestamp <= 420 &&
+        Math.hypot(e.clientX - prevClick.clientX, e.clientY - prevClick.clientY) <= 10
+      ) {
+        e.preventDefault();
+        pendingDblClickRef.current = prevClick;
+        lastSingleClickRef.current = null;
+        return;
+      }
+    }
+
     const hitAtom = findNearestAtom(worldPt, displayGraph.atoms, ATOM_HIT_RADIUS);
     const hitBond = hitAtom ? null : findNearestBond(worldPt, displayGraph, BOND_HIT_DISTANCE);
     const hitAnn = hitAtom || hitBond ? null : findNearestAnnotation(worldPt, displayGraph.annotations);
 
     if (activeTool === 'text') {
+      lastSingleClickRef.current = null;
       // Prevent browser default SVG focus-steal so the newly mounted on-canvas textarea retains focus
       e.preventDefault();
-      textEditorOpenedAtRef.current = performance.now();
+      textEditorOpenedAtRef.current = now;
       const clickedAnn = findNearestAnnotation(worldPt, displayGraph.annotations);
       if (clickedAnn?.type === 'text') {
         setAnnEditor({
@@ -753,6 +856,29 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return;
     }
 
+    // Record pre-Click-1 state so any accidental click side effect can be cleanly reverted if Click 2 turns it into a double-click.
+    if (activeTool !== 'erase') {
+      const dblHitAnn = hitAtom ? null : findNearestAnnotation(worldPt, displayGraph.annotations);
+      const hasDblClickTarget = Boolean(
+        hitAtom || dblHitAnn?.type === 'text' || dblHitAnn?.type === 'arrow'
+      );
+      lastSingleClickRef.current = {
+        timestamp: now,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        worldPt,
+        preGraph: displayGraph,
+        preSelectedAtomIds: new Set(selectedAtomIds),
+        preSelectedBondIds: new Set(selectedBondIds),
+        preSelectedAnnIds: new Set(selectedAnnIds),
+        committedGraph: false,
+        changedSelection: false,
+        hasDblClickTarget,
+      };
+    } else {
+      lastSingleClickRef.current = null;
+    }
+
     (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
 
     // Reaction & Annotation tools
@@ -762,7 +888,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     }
 
     if (activeTool === 'plus') {
-      onCommitGraph(
+      commitGraphTracked(
         addAnnotation(displayGraph, {
           id: nextId('n'),
           type: 'plus',
@@ -788,9 +914,9 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     // Atom tool
     if (activeTool === 'atom') {
       if (hitAtom) {
-        onCommitGraph(setAtomElement(displayGraph, hitAtom.id, selectedElement));
+        commitGraphTracked(setAtomElement(displayGraph, hitAtom.id, selectedElement));
       } else {
-        onCommitGraph(addIsolatedAtom(displayGraph, worldPt, selectedElement));
+        commitGraphTracked(addIsolatedAtom(displayGraph, worldPt, selectedElement));
       }
       return;
     }
@@ -798,9 +924,9 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     // Functional group tool
     if (activeTool === 'group') {
       if (hitAtom) {
-        onCommitGraph(setAtomSuperatom(displayGraph, hitAtom.id, selectedGroup));
+        commitGraphTracked(setAtomSuperatom(displayGraph, hitAtom.id, selectedGroup));
       } else {
-        onCommitGraph(addIsolatedAtom(displayGraph, worldPt, 'C', selectedGroup));
+        commitGraphTracked(addIsolatedAtom(displayGraph, worldPt, 'C', selectedGroup));
       }
       return;
     }
@@ -819,21 +945,21 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           activeTool === 'charge-circle-plus' || activeTool === 'charge-circle-minus'
             ? 'circled'
             : 'plain';
-        onCommitGraph(adjustAtomCharge(displayGraph, hitAtom.id, delta, style));
+        commitGraphTracked(adjustAtomCharge(displayGraph, hitAtom.id, delta, style));
       }
       return;
     }
 
     if (activeTool === 'radical') {
       if (hitAtom) {
-        onCommitGraph(toggleAtomRadical(displayGraph, hitAtom.id));
+        commitGraphTracked(toggleAtomRadical(displayGraph, hitAtom.id));
       }
       return;
     }
 
     if (activeTool === 'chiral-mark') {
       if (hitAtom) {
-        onCommitGraph(toggleAtomChiralMark(displayGraph, hitAtom.id));
+        commitGraphTracked(toggleAtomChiralMark(displayGraph, hitAtom.id));
       }
       return;
     }
@@ -946,14 +1072,14 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           const nextSel = new Set(selectedAtomIds);
           if (nextSel.has(hitAtom.id)) nextSel.delete(hitAtom.id);
           else nextSel.add(hitAtom.id);
-          onSelectionChange(nextSel, deriveSelectedBonds(displayGraph, nextSel), new Set(selectedAnnIds));
+          selectTracked(nextSel, deriveSelectedBonds(displayGraph, nextSel), new Set(selectedAnnIds));
         } else {
           let nextSel = new Set(selectedAtomIds);
           let nextAnns = new Set(selectedAnnIds);
           if (!nextSel.has(hitAtom.id)) {
             nextSel = new Set([hitAtom.id]);
             nextAnns = new Set();
-            onSelectionChange(nextSel, new Set(), nextAnns);
+            selectTracked(nextSel, new Set(), nextAnns);
           }
           setMoveDrag({
             startWorld: worldPt,
@@ -978,11 +1104,11 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                 nextAtoms.delete(endId);
               }
             }
-            onSelectionChange(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms), new Set(selectedAnnIds));
+            selectTracked(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms), new Set(selectedAnnIds));
           } else {
             nextAtoms.add(hitBond.from);
             nextAtoms.add(hitBond.to);
-            onSelectionChange(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms), new Set(selectedAnnIds));
+            selectTracked(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms), new Set(selectedAnnIds));
           }
         } else {
           const alreadyInSel = selectedBondIds.has(hitBond.id);
@@ -991,7 +1117,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             : new Set([hitBond.from, hitBond.to]);
           const nextAnns = alreadyInSel ? new Set(selectedAnnIds) : new Set<string>();
           if (!alreadyInSel) {
-            onSelectionChange(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms), nextAnns);
+            selectTracked(nextAtoms, deriveSelectedBonds(displayGraph, nextAtoms), nextAnns);
           }
           setMoveDrag({
             startWorld: worldPt,
@@ -1006,14 +1132,14 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           const nextAnns = new Set(selectedAnnIds);
           if (nextAnns.has(hitAnn.id)) nextAnns.delete(hitAnn.id);
           else nextAnns.add(hitAnn.id);
-          onSelectionChange(new Set(selectedAtomIds), new Set(selectedBondIds), nextAnns);
+          selectTracked(new Set(selectedAtomIds), new Set(selectedBondIds), nextAnns);
         } else {
           const alreadySelected = selectedAnnIds.has(hitAnn.id);
           const nextAtoms = alreadySelected ? new Set(selectedAtomIds) : new Set<string>();
           const nextBonds = alreadySelected ? new Set(selectedBondIds) : new Set<string>();
           const nextAnns = alreadySelected ? new Set(selectedAnnIds) : new Set([hitAnn.id]);
           if (!alreadySelected) {
-            onSelectionChange(nextAtoms, nextBonds, nextAnns);
+            selectTracked(nextAtoms, nextBonds, nextAnns);
           }
           setMoveDrag({
             startWorld: worldPt,
@@ -1025,7 +1151,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         }
       } else {
         if (!e.shiftKey) {
-          onSelectionChange(new Set(), new Set(), new Set());
+          selectTracked(new Set(), new Set(), new Set());
         }
         if (activeTool === 'lasso') {
           setLasso({ points: [worldPt], shiftToggle: e.shiftKey });
@@ -1044,6 +1170,16 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         panY: panDrag.startPanY + (e.clientY - panDrag.startClientY),
       });
       return;
+    }
+
+    if (
+      lastSingleClickRef.current &&
+      Math.hypot(
+        e.clientX - lastSingleClickRef.current.clientX,
+        e.clientY - lastSingleClickRef.current.clientY
+      ) > 6
+    ) {
+      lastSingleClickRef.current = null;
     }
 
     const worldPt = clientToWorld(e.clientX, e.clientY);
@@ -1316,6 +1452,24 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   };
 
   const handlePointerUp = () => {
+    if (pendingDblClickRef.current) {
+      const snap = pendingDblClickRef.current;
+      pendingDblClickRef.current = null;
+      if (snap.committedGraph) {
+        onRevertLastCommit?.(snap.preGraph);
+      }
+      if (snap.changedSelection) {
+        onSelectionChange(
+          snap.preSelectedAtomIds,
+          snap.preSelectedBondIds,
+          snap.preSelectedAnnIds
+        );
+      }
+      suppressNextNativeDblClickRef.current = performance.now();
+      openDoubleClickTarget(snap.worldPt, snap.committedGraph ? snap.preGraph : displayGraph);
+      return;
+    }
+
     if (panDrag) {
       setPanDrag(null);
       return;
@@ -1333,7 +1487,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     }
 
     if (ringDrag) {
-      onCommitGraph(applyRingPreview(displayGraph, ringDrag.currentPreview));
+      if (ringDrag.hasDragged) {
+        lastSingleClickRef.current = null;
+        onCommitGraph(applyRingPreview(displayGraph, ringDrag.currentPreview));
+      } else {
+        commitGraphTracked(applyRingPreview(displayGraph, ringDrag.currentPreview));
+      }
       setRingDrag(null);
       return;
     }
@@ -1360,17 +1519,21 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       const end = arrowDrag.hasDragged
         ? arrowDrag.end
         : { x: arrowDrag.start.x + 76, y: arrowDrag.start.y };
-      onCommitGraph(
-        addAnnotation(displayGraph, {
-          id: nextId('n'),
-          type: 'arrow',
-          x1: arrowDrag.start.x,
-          y1: arrowDrag.start.y,
-          x2: end.x,
-          y2: end.y,
-          style: selectedArrowStyle,
-        })
-      );
+      const next = addAnnotation(displayGraph, {
+        id: nextId('n'),
+        type: 'arrow',
+        x1: arrowDrag.start.x,
+        y1: arrowDrag.start.y,
+        x2: end.x,
+        y2: end.y,
+        style: selectedArrowStyle,
+      });
+      if (arrowDrag.hasDragged) {
+        lastSingleClickRef.current = null;
+        onCommitGraph(next);
+      } else {
+        commitGraphTracked(next);
+      }
       setArrowDrag(null);
       return;
     }
@@ -1387,6 +1550,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     if (bondDrag) {
       const { order, stereo } = getBondParams(activeTool);
       if (bondDrag.hasDragged) {
+        lastSingleClickRef.current = null;
         const next = addOrUpdateBond(
           displayGraph,
           { atomId: bondDrag.originAtomId, point: bondDrag.originPoint },
@@ -1406,7 +1570,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             : activeTool === 'bond-wedge'
             ? 'wedge'
             : 'dash';
-        onCommitGraph(cycleOrSetBond(displayGraph, bondDrag.clickedBondId, mode));
+        commitGraphTracked(cycleOrSetBond(displayGraph, bondDrag.clickedBondId, mode));
       } else if (bondDrag.originAtomId) {
         const ang = computeOptimalSproutAngle(bondDrag.originAtomId, displayGraph, order);
         const target = {
@@ -1419,7 +1583,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           SNAP_MERGE_RADIUS,
           new Set([bondDrag.originAtomId])
         );
-        onCommitGraph(
+        commitGraphTracked(
           addOrUpdateBond(
             displayGraph,
             { atomId: bondDrag.originAtomId, point: bondDrag.originPoint },
@@ -1434,7 +1598,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           x: bondDrag.originPoint.x + Math.cos(ang) * BOND_LENGTH,
           y: bondDrag.originPoint.y + Math.sin(ang) * BOND_LENGTH,
         };
-        onCommitGraph(
+        commitGraphTracked(
           addOrUpdateBond(
             displayGraph,
             { point: bondDrag.originPoint },
@@ -1576,45 +1740,33 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   };
 
   const handleDoubleClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    const worldPt = clientToWorld(e.clientX, e.clientY);
-    const hitAtom = findNearestAtom(worldPt, displayGraph.atoms, ATOM_HIT_RADIUS);
-    if (hitAtom) {
-      if (hitAtom.superatom && activeTool !== 'text') {
-        onCommitGraph(expandSingleSuperatom(displayGraph, hitAtom.id));
-        return;
-      }
-      const prefill = hitAtom.superatom
-        ? FUNCTIONAL_GROUPS[hitAtom.superatom]?.id ?? hitAtom.superatom
-        : hitAtom.element !== 'C' || hitAtom.showLabel
-        ? hitAtom.element
-        : '';
-      setAnnEditor({
-        mode: 'atom-formula',
-        atomId: hitAtom.id,
-        worldPos: { x: hitAtom.x, y: hitAtom.y },
-        text: prefill,
-        textBelow: '',
-      });
+    if (activeTool === 'erase') return;
+    if (performance.now() - suppressNextNativeDblClickRef.current < 240) {
       return;
     }
-    const hitAnn = findNearestAnnotation(worldPt, displayGraph.annotations);
-    if (hitAnn?.type === 'text') {
-      setAnnEditor({
-        mode: 'edit-text',
-        annId: hitAnn.id,
-        worldPos: { x: hitAnn.x, y: hitAnn.y },
-        text: hitAnn.text,
-        textBelow: '',
-      });
-    } else if (hitAnn?.type === 'arrow') {
-      setAnnEditor({
-        mode: 'edit-arrow',
-        annId: hitAnn.id,
-        worldPos: { x: (hitAnn.x1 + hitAnn.x2) / 2, y: (hitAnn.y1 + hitAnn.y2) / 2 },
-        text: hitAnn.labelAbove ?? '',
-        textBelow: hitAnn.labelBelow ?? '',
-      });
+    const worldPt = clientToWorld(e.clientX, e.clientY);
+    const snap = lastSingleClickRef.current;
+    let baseGraph = displayGraph;
+    if (
+      snap &&
+      snap.hasDblClickTarget &&
+      performance.now() - snap.timestamp <= 650 &&
+      Math.hypot(e.clientX - snap.clientX, e.clientY - snap.clientY) <= 12
+    ) {
+      lastSingleClickRef.current = null;
+      if (snap.committedGraph) {
+        onRevertLastCommit?.(snap.preGraph);
+        baseGraph = snap.preGraph;
+      }
+      if (snap.changedSelection) {
+        onSelectionChange(
+          snap.preSelectedAtomIds,
+          snap.preSelectedBondIds,
+          snap.preSelectedAnnIds
+        );
+      }
     }
+    openDoubleClickTarget(worldPt, baseGraph);
   };
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
@@ -1722,7 +1874,9 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       : activeTool === 'erase'
       ? 'cursor-eraser'
       : activeTool === 'select'
-      ? 'cursor-default'
+      ? 'cursor-box-select'
+      : activeTool === 'lasso'
+      ? 'cursor-lasso'
       : activeTool === 'text'
       ? 'cursor-text'
       : 'cursor-crosshair';
@@ -2650,6 +2804,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
             top: Math.max(16, annEditor.worldPos.y * viewport.zoom + viewport.panY - 14),
           }}
           onSubmit={handleAnnEditorSubmit}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setAnnEditor(null);
+            }
+          }}
         >
           <div className="inline-ann-title">
             {annEditor.mode === 'atom-formula'
