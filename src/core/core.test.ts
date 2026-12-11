@@ -25,7 +25,12 @@ import {
   findNearestAnnotation,
   isPointInPolygon,
 } from './geometry';
-import { computeRichLineTspans, parseRichTextLines, stripRichTextTags } from './richText';
+import {
+  computeRichLineTspans,
+  formatChemicalFormulaRichText,
+  parseRichTextLines,
+  stripRichTextTags,
+} from './richText';
 import {
   addAnnotation,
   addIsolatedAtom,
@@ -1710,5 +1715,21 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(svg).toContain('font-style="italic"');
     expect(svg).toContain('font-size="16.0"');
     expect(svg).toContain('dy="');
+  });
+
+  it('auto-formats chemical formulas with subscripted digits and superscripted charge/radical symbols', () => {
+    expect(formatChemicalFormulaRichText('H2SO4')).toBe('H<sub>2</sub>SO<sub>4</sub>');
+    expect(formatChemicalFormulaRichText('Ca(OH)2')).toBe('Ca(OH)<sub>2</sub>');
+    expect(formatChemicalFormulaRichText('NH4+')).toBe('NH<sub>4</sub><sup>+</sup>');
+    expect(formatChemicalFormulaRichText('OH-')).toBe('OH<sup>-</sup>');
+    expect(formatChemicalFormulaRichText('BF4-')).toBe('BF<sub>4</sub><sup>-</sup>');
+    expect(formatChemicalFormulaRichText('2 H2O')).toBe('2 H<sub>2</sub>O');
+    expect(formatChemicalFormulaRichText('t-BuOH')).toBe('t-BuOH');
+    expect(formatChemicalFormulaRichText('H2SO4 + NaOH')).toBe(
+      'H<sub>2</sub>SO<sub>4</sub> + NaOH'
+    );
+    expect(formatChemicalFormulaRichText('<b>C6H12O6</b>\nNH4+')).toBe(
+      '<b>C<sub>6</sub>H<sub>12</sub>O<sub>6</sub></b>\nNH<sub>4</sub><sup>+</sup>'
+    );
   });
 });

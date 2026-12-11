@@ -251,3 +251,90 @@ export function computeRichLineTspans(
     };
   });
 }
+
+/**
+ * Format chemical formula text into canonical rich text:
+ * - Digits attached to chemical tokens (after letters, closing brackets, or digits) -> <sub>
+ * - Charge/radical symbols (+, -, −, •, ·, ‡) attached at the end of tokens (not hyphens between
+ *   letters like t-Bu, and not standalone operators surrounded by spaces like A + B) -> <sup>
+ * Preserves existing <b>/<i> formatting and multiline line breaks.
+ */
+export function formatChemicalFormulaRichText(input: string): string {
+  const lines = parseRichTextLines(input);
+  const formattedLines = lines.map((runs) => {
+    // Reconstruct plain line while preserving bold/italic per character
+    const chars: Array<{ ch: string; bold: boolean; italic: boolean }> = [];
+    for (const r of runs) {
+      for (const ch of r.text) {
+        chars.push({ ch, bold: r.bold, italic: r.italic });
+      }
+    }
+
+    const n = chars.length;
+    const styledRuns: RichTextRun[] = [];
+    const isLetter = (c: string) => /[A-Za-z]/.test(c);
+    const isDigit = (c: string) => /[0-9]/.test(c);
+    const isCloseBracket = (c: string) => c === ')' || c === ']' || c === '}';
+    const isChargeSymbol = (c: string) =>
+      c === '+' || c === '-' || c === '\u2212' || c === '•' || c === '·' || c === '‡';
+
+    let prevScript: ScriptStyle = 'normal';
+    for (let i = 0; i < n; i++) {
+      const { ch, bold, italic } = chars[i];
+      const prevCh = i > 0 ? chars[i - 1].ch : '';
+      const nextCh = i + 1 < n ? chars[i + 1].ch : '';
+
+      let script: ScriptStyle = 'normal';
+      if (isDigit(ch)) {
+        // Keep leading stoichiometric numbers (at start or after whitespace, e.g. "2 H2O") normal,
+        // and turn digits attached to chemical formulas/brackets/subscripts into subscript.
+        if (
+          prevCh &&
+          (isLetter(prevCh) ||
+            isCloseBracket(prevCh) ||
+            (isDigit(prevCh) && prevScript === 'sub'))
+        ) {
+          script = 'sub';
+        }
+      } else if (isChargeSymbol(ch)) {
+        // Keep standalone reaction "+" (preceded by space/start and followed by space/end)
+        // and chemical hyphens between letters/digits like "t-Bu" or "cis-2-butene" normal.
+        const isStandaloneOp = (!prevCh || /\s/.test(prevCh)) && (!nextCh || /\s/.test(nextCh));
+        const isHyphen =
+          ch === '-' &&
+          Boolean(prevCh) &&
+          Boolean(nextCh) &&
+          (isLetter(prevCh) || isDigit(prevCh)) &&
+          (isLetter(nextCh) || isDigit(nextCh));
+        if (!isStandaloneOp && !isHyphen && prevCh && !/\s/.test(prevCh)) {
+          script = 'sup';
+        }
+      }
+
+      prevScript = script;
+      const last = styledRuns[styledRuns.length - 1];
+      if (last && last.bold === bold && last.italic === italic && last.script === script) {
+        last.text += ch;
+      } else {
+        styledRuns.push({ text: ch, bold, italic, script });
+      }
+    }
+
+    return styledRuns
+      .map((run) => {
+        let out = escapeHtml(run.text);
+        if (run.script === 'sup') out = `<sup>${out}</sup>`;
+        else if (run.script === 'sub') out = `<sub>${out}</sub>`;
+        if (run.italic) out = `<i>${out}</i>`;
+        if (run.bold) out = `<b>${out}</b>`;
+        return out;
+      })
+      .join('')
+      .replace(/<\/b><b>/g, '')
+      .replace(/<\/i><i>/g, '')
+      .replace(/<\/sup><sup>/g, '')
+      .replace(/<\/sub><sub>/g, '');
+  });
+
+  return formattedLines.join('\n');
+}

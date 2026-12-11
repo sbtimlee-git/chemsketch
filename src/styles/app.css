@@ -383,6 +383,10 @@ body,
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg transform='rotate(-35 12 12)'%3E%3Crect x='5' y='6' width='14' height='10' rx='2.2' fill='%23ffffff' stroke='%230f172a' stroke-width='1.8'/%3E%3Crect x='5' y='6' width='7' height='10' rx='1.5' fill='%23f472b6' stroke='%230f172a' stroke-width='1.5'/%3E%3C/g%3E%3Cline x1='3' y1='21' x2='15' y2='21' stroke='%23ef4444' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") 5 20, crosshair;
 }
 
+.cursor-pick {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4.5 3.5 L19.2 10.6 L12.8 12.8 L10.6 19.2 Z' fill='%23ffffff' stroke='%230f172a' stroke-width='1.9' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E") 4 3, default;
+}
+
 .cursor-box-select {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cline x1='6' y1='1' x2='6' y2='11' stroke='%23ffffff' stroke-width='3' stroke-linecap='round'/%3E%3Cline x1='1' y1='6' x2='11' y2='6' stroke='%23ffffff' stroke-width='3' stroke-linecap='round'/%3E%3Cline x1='6' y1='1.5' x2='6' y2='10.5' stroke='%230f172a' stroke-width='1.5' stroke-linecap='round'/%3E%3Cline x1='1.5' y1='6' x2='10.5' y2='6' stroke='%230f172a' stroke-width='1.5' stroke-linecap='round'/%3E%3Crect x='10.5' y='10.5' width='11' height='10' rx='1' fill='%23ffffff' fill-opacity='0.82' stroke='%232563eb' stroke-width='1.5' stroke-dasharray='2.8 1.8'/%3E%3Crect x='9.5' y='9.5' width='2.2' height='2.2' fill='%232563eb'/%3E%3Crect x='20.3' y='9.5' width='2.2' height='2.2' fill='%232563eb'/%3E%3Crect x='9.5' y='19.3' width='2.2' height='2.2' fill='%232563eb'/%3E%3Crect x='20.3' y='19.3' width='2.2' height='2.2' fill='%232563eb'/%3E%3C/svg%3E") 6 6, crosshair;
 }
@@ -1965,6 +1969,45 @@ body,
 .rt-italic {
   font-style: italic;
   font-family: Georgia, serif;
+}
+
+.rt-script-btn {
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0 6px;
+}
+
+.rt-sup-y {
+  position: relative;
+  top: -5px;
+  margin-left: 0.5px;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.rt-sub-y {
+  position: relative;
+  bottom: -4.5px;
+  margin-left: 0.5px;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.rt-formula {
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+}
+
+.rt-formula sub {
+  position: relative;
+  bottom: -3px;
+  font-size: 8px;
+  line-height: 1;
 }
 
 .rt-size-readout {

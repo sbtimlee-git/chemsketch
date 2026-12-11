@@ -28,6 +28,7 @@ import {
 } from '../core/geometry';
 import {
   computeRichLineTspans,
+  formatChemicalFormulaRichText,
   parseRichTextLines,
   richTextToSafeHtml,
   serializeEditableToRichText,
@@ -224,6 +225,7 @@ interface PanDragState {
   startClientY: number;
   startPanX: number;
   startPanY: number;
+  moved: boolean;
 }
 
 interface StereoDragState {
@@ -329,6 +331,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const lastSingleClickRef = useRef<SingleClickSnapshot | null>(null);
   const pendingDblClickRef = useRef<SingleClickSnapshot | null>(null);
   const suppressNextNativeDblClickRef = useRef<number>(0);
+  const prevNonEraseToolRef = useRef<ToolType>('bond-single');
   const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
   const [hoveredAtomId, setHoveredAtomId] = useState<string | null>(null);
   const [hoveredBondId, setHoveredBondId] = useState<string | null>(null);
@@ -336,6 +339,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   const [hoveredStereoKey, setHoveredStereoKey] = useState<string | null>(null);
   const [selectedStereoKeys, setSelectedStereoKeys] = useState<Set<string>>(new Set());
   const [stereoDrag, setStereoDrag] = useState<StereoDragState | null>(null);
+  const [formulaMode, setFormulaMode] = useState(false);
   const [activeRichFormats, setActiveRichFormats] = useState({
     bold: false,
     italic: false,
@@ -343,6 +347,12 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     sub: false,
   });
   const [spacePressed, setSpacePressed] = useState(false);
+
+  useEffect(() => {
+    if (activeTool !== 'erase') {
+      prevNonEraseToolRef.current = activeTool;
+    }
+  }, [activeTool]);
 
   const [bondDrag, setBondDrag] = useState<BondDragState | null>(null);
   const [ringDrag, setRingDrag] = useState<RingDragState | null>(null);
@@ -481,6 +491,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     } catch {
       // Ignore selection range errors
     }
+    setFormulaMode(false);
     setActiveRichFormats({ bold: false, italic: false, sup: false, sub: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [directEditorSessionKey]);
@@ -520,6 +531,196 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       return { ...prev, fontSize: next };
     });
     requestAnimationFrame(() => directEditableRef.current?.focus());
+  };
+
+  const handleToggleFormulaMode = () => {
+    const el = directEditableRef.current;
+    if (!el) {
+      setFormulaMode((v) => !v);
+      return;
+    }
+    el.focus();
+    const sel = window.getSelection();
+    const hasNonEmptySelection =
+      sel &&
+      sel.rangeCount > 0 &&
+      !sel.isCollapsed &&
+      el.contains(sel.anchorNode) &&
+      el.contains(sel.focusNode);
+
+    if (hasNonEmptySelection && sel) {
+      const range = sel.getRangeAt(0);
+      const selectedText = range.toString();
+      if (selectedText.trim()) {
+        const formattedHtml = richTextToSafeHtml(formatChemicalFormulaRichText(selectedText));
+        try {
+          document.execCommand('insertHTML', false, formattedHtml);
+        } catch {
+          // Fallback
+        }
+        const serialized = serializeEditableToRichText(el);
+        setAnnEditor((prev) => (prev ? { ...prev, text: serialized, error: undefined } : prev));
+        refreshRichFormatState();
+        return;
+      }
+    }
+
+    const nextMode = !formulaMode;
+    setFormulaMode(nextMode);
+    if (nextMode) {
+      const curSerialized = serializeEditableToRichText(el);
+      if (stripRichTextTags(curSerialized).trim()) {
+        const formatted = formatChemicalFormulaRichText(curSerialized);
+        el.innerHTML = richTextToSafeHtml(formatted);
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        } catch {
+          // Ignore
+        }
+        setAnnEditor((prev) => (prev ? { ...prev, text: formatted, error: undefined } : prev));
+      }
+    }
+    refreshRichFormatState();
+  };
+
+  const findScriptAncestor = (node: Node | null, root: HTMLElement): HTMLElement | null => {
+    let cur: Node | null = node;
+    while (cur && cur !== root) {
+      if (
+        cur.nodeType === Node.ELEMENT_NODE &&
+        ((cur as HTMLElement).tagName === 'SUB' || (cur as HTMLElement).tagName === 'SUP')
+      ) {
+        return cur as HTMLElement;
+      }
+      cur = cur.parentNode;
+    }
+    return null;
+  };
+
+  const getCaretPlainOffset = (root: HTMLElement): number => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return 0;
+    const targetNode = sel.getRangeAt(0).startContainer;
+    const targetOffset = sel.getRangeAt(0).startOffset;
+    let count = 0;
+    let found = false;
+
+    const walk = (node: Node) => {
+      if (found) return;
+      if (node === targetNode) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          count += (node.textContent ?? '').slice(0, targetOffset).replace(/\u200b/g, '').length;
+        } else {
+          const children = Array.from(node.childNodes);
+          for (let i = 0; i < Math.min(targetOffset, children.length); i++) {
+            walk(children[i]);
+            if (found) return;
+          }
+        }
+        found = true;
+        return;
+      }
+      if (node.nodeType === Node.TEXT_NODE) {
+        count += (node.textContent ?? '').replace(/\u200b/g, '').length;
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      const el = node as HTMLElement;
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'br') {
+        count += 1;
+        return;
+      }
+      if ((tag === 'div' || tag === 'p') && el !== root && el.previousSibling) {
+        count += 1;
+      }
+      for (const child of Array.from(el.childNodes)) {
+        walk(child);
+        if (found) return;
+      }
+    };
+
+    walk(root);
+    return count;
+  };
+
+  const setCaretPlainOffset = (root: HTMLElement, targetOffset: number) => {
+    const sel = window.getSelection();
+    if (!sel) return;
+    let remaining = Math.max(0, targetOffset);
+    let placed = false;
+
+    const placeRange = (container: Node, offset: number) => {
+      const range = document.createRange();
+      range.setStart(container, offset);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      placed = true;
+    };
+
+    const walk = (node: Node) => {
+      if (placed) return;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node.textContent ?? '';
+        if (remaining <= text.length) {
+          // If caret lands at the end of <sub> or <sup>, place it right after that tag
+          // so subsequent normal letters type on the main baseline instead of staying inside <sub>/<sup>.
+          const scriptAnc = findScriptAncestor(node, root);
+          if (scriptAnc && remaining === text.length && node === scriptAnc.lastChild) {
+            const parent = scriptAnc.parentNode;
+            if (parent) {
+              const idx = Array.from(parent.childNodes).indexOf(scriptAnc);
+              placeRange(parent, idx + 1);
+              return;
+            }
+          }
+          placeRange(node, remaining);
+          return;
+        }
+        remaining -= text.length;
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      const el = node as HTMLElement;
+      if (el.tagName.toLowerCase() === 'br') {
+        if (remaining === 0) {
+          const parent = el.parentNode;
+          if (parent) {
+            const idx = Array.from(parent.childNodes).indexOf(el);
+            placeRange(parent, idx);
+            return;
+          }
+        }
+        remaining -= 1;
+        if (remaining === 0) {
+          const parent = el.parentNode;
+          if (parent) {
+            const idx = Array.from(parent.childNodes).indexOf(el);
+            placeRange(parent, idx + 1);
+            return;
+          }
+        }
+        return;
+      }
+      for (const child of Array.from(el.childNodes)) {
+        walk(child);
+        if (placed) return;
+      }
+    };
+
+    walk(root);
+    if (!placed) {
+      const range = document.createRange();
+      range.selectNodeContents(root);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
   };
 
   const atomLabels = useMemo(() => {
@@ -793,11 +994,13 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     setArrowDrag(null);
     setCurveDrag(null);
     setResizeDrag(null);
+    setStereoDrag(null);
+    setPanDrag(null);
     setMarquee(null);
     setLasso(null);
     setRotateDrag(null);
     setLiveGraphOverride(null);
-    onToolChange(activeTool === 'erase' ? 'bond-single' : 'erase');
+    onToolChange(activeTool === 'erase' ? prevNonEraseToolRef.current : 'erase');
   };
 
   const handleCurveHandlePointerDown = (
@@ -959,6 +1162,19 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
       });
       return true;
     }
+    if (isSelectTool) {
+      onSelectionChange(new Set(), new Set(), new Set());
+      setSelectedStereoKeys(new Set());
+      textEditorOpenedAtRef.current = performance.now();
+      setAnnEditor({
+        mode: 'new-text',
+        worldPos: worldPt,
+        text: '',
+        textBelow: '',
+        fontSize: 13.5,
+      });
+      return true;
+    }
     return false;
   };
 
@@ -979,6 +1195,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         startClientY: e.clientY,
         startPanX: viewport.panX,
         startPanY: viewport.panY,
+        moved: false,
       });
       return;
     }
@@ -1070,7 +1287,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
     if (activeTool !== 'erase') {
       const dblHitAnn = hitAtom ? null : findNearestAnnotation(worldPt, displayGraph.annotations);
       const hasDblClickTarget = Boolean(
-        hitAtom || dblHitAnn?.type === 'text' || dblHitAnn?.type === 'arrow'
+        isSelectTool || hitAtom || dblHitAnn?.type === 'text' || dblHitAnn?.type === 'arrow'
       );
       lastSingleClickRef.current = {
         timestamp: now,
@@ -1397,6 +1614,14 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
           setLasso({ points: [worldPt], shiftToggle: e.shiftKey });
         } else if (activeTool === 'select') {
           setMarquee({ start: worldPt, current: worldPt, shiftToggle: e.shiftKey });
+        } else if (activeTool === 'pick') {
+          setPanDrag({
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startPanX: viewport.panX,
+            startPanY: viewport.panY,
+            moved: false,
+          });
         }
       }
     }
@@ -1404,11 +1629,22 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (panDrag) {
-      onViewportChange({
-        ...viewport,
-        panX: panDrag.startPanX + (e.clientX - panDrag.startClientX),
-        panY: panDrag.startPanY + (e.clientY - panDrag.startClientY),
-      });
+      const dx = e.clientX - panDrag.startClientX;
+      const dy = e.clientY - panDrag.startClientY;
+      const distMoved = Math.hypot(dx, dy);
+      if (panDrag.moved || distMoved > 3) {
+        if (distMoved > 6) {
+          lastSingleClickRef.current = null;
+        }
+        if (!panDrag.moved) {
+          setPanDrag({ ...panDrag, moved: true });
+        }
+        onViewportChange({
+          ...viewport,
+          panX: panDrag.startPanX + dx,
+          panY: panDrag.startPanY + dy,
+        });
+      }
       return;
     }
 
@@ -2169,14 +2405,14 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   };
 
   const cursorClass =
-    panDrag || spacePressed || rotateDrag || curveDrag
+    (panDrag && panDrag.moved) || spacePressed || rotateDrag || curveDrag
       ? 'cursor-grab'
       : moveDrag || stereoDrag || (isSelectTool && (isCursorInSelectionBox || hoveredStereoKey))
       ? 'cursor-move'
       : activeTool === 'erase'
       ? 'cursor-eraser'
       : activeTool === 'pick'
-      ? 'cursor-default'
+      ? 'cursor-pick'
       : activeTool === 'select'
       ? 'cursor-box-select'
       : activeTool === 'lasso'
@@ -3014,7 +3250,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
         const lineCount = Math.max(1, plainMeasure.split('\n').length);
         const screenX = annEditor.worldPos.x * viewport.zoom + viewport.panX;
         const screenY = (annEditor.worldPos.y - editorFs) * viewport.zoom + viewport.panY;
-        const boxW = Math.max(216, bounds.width * viewport.zoom + 40);
+        const boxW = Math.max(248, bounds.width * viewport.zoom + 40);
         const lineH = bounds.lineHeight * viewport.zoom;
         const minH = Math.max(lineH + 10, lineCount * lineH + 12);
         return (
@@ -3081,22 +3317,32 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
               <button
                 type="button"
                 data-fmt-sup
-                className={`rt-btn ${activeRichFormats.sup ? 'active' : ''}`}
+                className={`rt-btn rt-script-btn ${activeRichFormats.sup ? 'active' : ''}`}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => applyRichCommand('superscript')}
                 title={t.fmtSup}
               >
-                x<sup>2</sup>
+                X<sup className="rt-sup-y">Y</sup>
               </button>
               <button
                 type="button"
                 data-fmt-sub
-                className={`rt-btn ${activeRichFormats.sub ? 'active' : ''}`}
+                className={`rt-btn rt-script-btn ${activeRichFormats.sub ? 'active' : ''}`}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => applyRichCommand('subscript')}
                 title={t.fmtSub}
               >
-                x<sub>2</sub>
+                X<sub className="rt-sub-y">Y</sub>
+              </button>
+              <button
+                type="button"
+                data-fmt-formula
+                className={`rt-btn rt-formula ${formulaMode ? 'active' : ''}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleToggleFormulaMode}
+                title={t.fmtFormula}
+              >
+                CH<sub>2</sub>
               </button>
             </div>
 
@@ -3116,7 +3362,23 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
                 lineHeight: `${lineH}px`,
               }}
               onInput={(e) => {
-                const serialized = serializeEditableToRichText(e.currentTarget);
+                const el = e.currentTarget;
+                const nativeEvt = e.nativeEvent as InputEvent;
+                let serialized = serializeEditableToRichText(el);
+                if (
+                  formulaMode &&
+                  !nativeEvt.isComposing &&
+                  nativeEvt.inputType !== 'insertParagraph' &&
+                  nativeEvt.inputType !== 'insertLineBreak'
+                ) {
+                  const formatted = formatChemicalFormulaRichText(serialized);
+                  if (formatted !== serialized) {
+                    const caretOffset = getCaretPlainOffset(el);
+                    el.innerHTML = richTextToSafeHtml(formatted);
+                    setCaretPlainOffset(el, caretOffset);
+                    serialized = formatted;
+                  }
+                }
                 setAnnEditor((prev) =>
                   prev ? { ...prev, text: serialized, error: undefined } : prev
                 );
