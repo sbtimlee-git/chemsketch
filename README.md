@@ -53,3 +53,17 @@ if result and result.get("smiles"):
 ```
 
 또는 별도 React 앱에서는 `<ChemSketchEditor initialSmiles="..." onExport={(payload) => ...} />` 컴포넌트를 직접 import할 수 있습니다.
+
+## 보안 및 로컬 처리 (Local-Only Privacy)
+
+- 모든 분자 드로잉, 입체화학(R/S, E/Z) 판별, 2D 구조 정리, SMILES/MOL 변환, 분자량·cLogP·TPSA·Ro5 계산은 **100% 브라우저 로컬(OpenChemLib)** 에서 수행되며 **그린 구조가 외부 서버로 자동 전송되지 않습니다.**
+- **IUPAC Name 조회**, **CAS 번호 검색**, **PubChem 화합물 검색** 기능은 사용자가 해당 조회 버튼을 **직접 클릭한 경우에만** 외부 공개 API(PubChem / NIH CACTUS)로 요청합니다. 기밀 화합물을 다룰 때는 조회 버튼을 누르지 않으면 어떠한 구조 정보도 네트워크로 나가지 않습니다.
+
+## 라이선스 및 오픈소스 고지 (License & Third-Party Notices)
+
+- 본 프로젝트는 **[MIT License](./LICENSE)** 를 따릅니다.
+- 사용된 오픈소스 라이브러리의 상세 라이선스 고지는 **[THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)** 를 참고하세요:
+  - **OpenChemLib** (`openchemlib`) — BSD-3-Clause
+  - **React / React DOM** (`react`, `react-dom`) — MIT
+  - **Lucide React** (`lucide-react`) — ISC / MIT (Feather Icons)
+

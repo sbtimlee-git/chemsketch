@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildFeedbackIssueUrl, buildFeedbackMarkdown } from '../components/FeedbackModal';
 import {
   clean2DLayout,
   cleanAllMoleculesIndividually,
@@ -1731,5 +1732,28 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(formatChemicalFormulaRichText('<b>C6H12O6</b>\nNH4+')).toBe(
       '<b>C<sub>6</sub>H<sub>12</sub>O<sub>6</sub></b>\nNH<sub>4</sub><sup>+</sup>'
     );
+  });
+
+  it('builds privacy-first feedback reports omitting SMILES unless explicitly opted in', () => {
+    const base = {
+      category: 'bug' as const,
+      summary: 'Ring layout check',
+      description: 'Tested on aspirin',
+      smiles: 'CC(=O)Oc1ccccc1C(=O)O',
+      atomCount: 13,
+      bondCount: 13,
+      lang: 'ko' as const,
+      userAgent: 'TestBrowser/1.0',
+      viewport: '1280×800',
+    };
+
+    const privateMd = buildFeedbackMarkdown({ ...base, includeSmiles: false });
+    expect(privateMd).toContain('[Bug Report] Ring layout check');
+    expect(privateMd).not.toContain('CC(=O)Oc1ccccc1C(=O)O');
+
+    const optInUrl = buildFeedbackIssueUrl({ ...base, includeSmiles: true });
+    expect(optInUrl).toContain('https://github.com/sbtimlee-git/chemsketch/issues/new?');
+    expect(optInUrl).toContain('labels=bug');
+    expect(decodeURIComponent(optInUrl)).toContain('CC(=O)Oc1ccccc1C(=O)O');
   });
 });

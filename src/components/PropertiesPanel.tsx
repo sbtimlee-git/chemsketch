@@ -1,5 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, ExternalLink, Loader2, Search } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  ExternalLink,
+  Loader2,
+  Search,
+  ShieldCheck,
+} from 'lucide-react';
 import {
   CasLookupResult,
   evaluateLipinskiRules,
@@ -103,50 +113,28 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
     setCasResult(null);
     setCasSearched(false);
     setCasError(null);
+    setIupacLoading(false);
+    setIupacError(null);
 
     if (!smi) {
       setIupacResult(null);
-      setIupacLoading(false);
-      setIupacError(null);
       return;
     }
 
+    // Restore from in-session cache ONLY if the user previously clicked lookup for this exact SMILES;
+    // NEVER send structures to external servers automatically.
     const cached = iupacCache.get(smi);
     if (cached) {
       setIupacResult(cached);
-      setIupacLoading(false);
-      setIupacError(null);
       const cachedCas = casCache.get(cached.iupacName);
       if (cachedCas) {
         setCasResult(cachedCas);
         setCasSearched(true);
       }
-      return;
+    } else {
+      setIupacResult(null);
     }
-
-    setIupacLoading(true);
-    setIupacError(null);
-
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await fetchIupacNameForSmiles(smi);
-        if (activeSmilesRef.current !== smi) return;
-        iupacCache.set(smi, res);
-        setIupacResult(res);
-        setIupacError(null);
-      } catch (err) {
-        if (activeSmilesRef.current !== smi) return;
-        setIupacResult(null);
-        setIupacError(err instanceof Error ? err.message : t.iupacCannotGenerate);
-      } finally {
-        if (activeSmilesRef.current === smi) {
-          setIupacLoading(false);
-        }
-      }
-    }, 650);
-
-    return () => window.clearTimeout(timer);
-  }, [properties.smiles, t.iupacCannotGenerate]);
+  }, [properties.smiles]);
 
   const handleCopySmiles = async () => {
     if (!properties.smiles) return;
@@ -180,9 +168,47 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
     }
   };
 
+  const handleSearchIupac = async (): Promise<IupacLookupResult | null> => {
+    const smi = properties.smiles.trim();
+    if (!smi) return null;
+    const cached = iupacCache.get(smi);
+    if (cached) {
+      setIupacResult(cached);
+      setIupacError(null);
+      return cached;
+    }
+
+    setIupacLoading(true);
+    setIupacError(null);
+    try {
+      const res = await fetchIupacNameForSmiles(smi);
+      if (activeSmilesRef.current !== smi) return null;
+      iupacCache.set(smi, res);
+      setIupacResult(res);
+      setIupacError(null);
+      return res;
+    } catch (err) {
+      if (activeSmilesRef.current !== smi) return null;
+      setIupacResult(null);
+      setIupacError(err instanceof Error ? err.message : t.iupacCannotGenerate);
+      return null;
+    } finally {
+      if (activeSmilesRef.current === smi) {
+        setIupacLoading(false);
+      }
+    }
+  };
+
   const handleSearchCas = async () => {
-    if (!iupacResult?.iupacName) return;
-    const name = iupacResult.iupacName;
+    const smi = properties.smiles.trim();
+    if (!smi) return;
+    let targetIupac = iupacResult;
+    if (!targetIupac?.iupacName) {
+      targetIupac = await handleSearchIupac();
+    }
+    if (!targetIupac?.iupacName) return;
+
+    const name = targetIupac.iupacName;
     const cached = casCache.get(name);
     if (cached) {
       setCasResult(cached);
@@ -194,14 +220,18 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
     setCasLoading(true);
     setCasError(null);
     try {
-      const res = await fetchCasByIupacName(name, iupacResult.cid);
+      const res = await fetchCasByIupacName(name, targetIupac.cid);
+      if (activeSmilesRef.current !== smi) return;
       casCache.set(name, res);
       setCasResult(res);
       setCasSearched(true);
     } catch (err) {
+      if (activeSmilesRef.current !== smi) return;
       setCasError(err instanceof Error ? err.message : t.casNoMatch);
     } finally {
-      setCasLoading(false);
+      if (activeSmilesRef.current === smi) {
+        setCasLoading(false);
+      }
     }
   };
 
@@ -475,7 +505,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
         )}
       </div>
 
-      {/* IUPAC Name (rounded pill with left copy icon) & CAS Number Search button below */}
+      {/* Manual IUPAC Name & CAS Number Lookup (only sends SMILES externally on explicit click) */}
       <div className="iupac-box">
         <div className="smiles-header">
           <span>
@@ -509,19 +539,31 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
           )}
         </div>
 
-        {/* CAS Search button relocated cleanly below IUPAC Name result */}
+        {/* Manual Lookup Action Buttons (IUPAC & CAS) */}
         <div className="iupac-cas-footer">
           <button
             type="button"
-            data-cas-search-btn
+            data-iupac-search-btn
             className="mini-btn primary-mini cas-search-full-btn"
+            onClick={handleSearchIupac}
+            disabled={!properties.smiles || iupacLoading}
+          >
+            {iupacLoading ? <Loader2 size={11} className="spin" /> : <Search size={11} />}
+            {iupacLoading ? t.iupacSearching : t.iupacLookupBtn}
+          </button>
+          <button
+            type="button"
+            data-cas-search-btn
+            className="mini-btn cas-search-full-btn"
             onClick={handleSearchCas}
-            disabled={!iupacResult?.iupacName || casLoading}
+            disabled={!properties.smiles || casLoading || iupacLoading}
           >
             {casLoading ? <Loader2 size={11} className="spin" /> : <Search size={11} />}
             {casLoading ? t.iupacSearching : t.iupacSearchCas}
           </button>
         </div>
+
+        <div className="iupac-manual-hint">{t.iupacManualHint}</div>
 
         {casError && <div className="cas-note">{casError}</div>}
 
@@ -623,6 +665,16 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           />
         ))
       )}
+
+      {/* Persistent Local-Only Privacy Notice */}
+      <div className="privacy-notice-card" data-privacy-notice>
+        <div className="privacy-notice-head">
+          <ShieldCheck size={14} className="privacy-shield-icon" />
+          <span>{t.privacyNoticeTitle}</span>
+        </div>
+        <p className="privacy-notice-desc">{t.privacyNoticeDesc}</p>
+        <p className="privacy-notice-ext">{t.privacyNoticeExternalNote}</p>
+      </div>
     </aside>
   );
 };

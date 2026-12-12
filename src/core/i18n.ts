@@ -187,6 +187,8 @@ export interface TranslationBundle {
   statRings: string;
   copyShort: string;
   copiedShort: string;
+  iupacLookupBtn: string;
+  iupacManualHint: string;
   iupacSearchCas: string;
   iupacSearching: string;
   iupacGenerating: string;
@@ -197,8 +199,31 @@ export interface TranslationBundle {
   casResultLabel: string;
   casCopyTitle: string;
   casPubchemTitle: string;
+  privacyNoticeTitle: string;
+  privacyNoticeDesc: string;
+  privacyNoticeExternalNote: string;
   valenceWarningTitle: (n: number) => string;
   stereoChipTitle: string;
+
+  // Feedback / Bug Report Modal
+  feedbackBtn: string;
+  feedbackTitle: string;
+  feedbackModalTitle: string;
+  feedbackModalSubtitle: string;
+  feedbackCatBug: string;
+  feedbackCatFeature: string;
+  feedbackCatUx: string;
+  feedbackSummaryLabel: string;
+  feedbackSummaryPlaceholder: string;
+  feedbackDescLabel: string;
+  feedbackDescPlaceholder: string;
+  feedbackIncludeSmiles: string;
+  feedbackIncludeSmilesWarn: string;
+  feedbackEnvLabel: string;
+  feedbackSubmitGithub: string;
+  feedbackCopyReport: string;
+  feedbackCopied: string;
+  feedbackOpenSourceNote: string;
 
   // Import / Export Modals
   importModalTitle: string;
@@ -463,18 +488,46 @@ export const I18N: Record<Language, TranslationBundle> = {
     statRings: '고리',
     copyShort: '복사',
     copiedShort: '복사됨',
+    iupacLookupBtn: 'IUPAC 이름 조회',
+    iupacManualHint: '버튼 클릭 시에만 외부 API(PubChem/CACTUS)로 조회합니다.',
     iupacSearchCas: 'CAS 검색',
     iupacSearching: '조회 중...',
-    iupacGenerating: 'IUPAC 이름 생성 중...',
+    iupacGenerating: 'IUPAC 이름 조회 중...',
     iupacLocalTag: '로컬 추정',
-    iupacCannotGenerate: 'IUPAC 이름을 생성할 수 없습니다.',
-    iupacEmptyPlaceholder: '구조를 그리면 IUPAC 이름이 자동 생성됩니다.',
+    iupacCannotGenerate: 'IUPAC 이름을 조회할 수 없습니다.',
+    iupacEmptyPlaceholder: '아래 버튼을 눌러 IUPAC 이름을 수동 조회하세요.',
     casNoMatch: '일치하는 CAS 번호를 찾지 못했습니다.',
     casResultLabel: 'CAS 번호 (PubChem)',
     casCopyTitle: 'CAS 번호 복사',
     casPubchemTitle: 'PubChem 페이지 열기',
+    privacyNoticeTitle: '로컬 처리 · 구조는 서버로 전송되지 않음',
+    privacyNoticeDesc:
+      '모든 드로잉과 물성 계산은 브라우저 내부에서만 수행되며 서버로 자동 전송되지 않습니다.',
+    privacyNoticeExternalNote:
+      '※ IUPAC 이름 조회 · CAS 검색 · PubChem 불러오기 버튼을 직접 클릭할 때만 외부 공개 API를 사용합니다.',
     valenceWarningTitle: (n) => `원자가 경고 (${n}건)`,
     stereoChipTitle: 'IUPAC CIP 입체 중심 / E·Z 이중결합',
+
+    feedbackBtn: '피드백',
+    feedbackTitle: '버그 제보 및 기능·사용성 피드백 보내기',
+    feedbackModalTitle: '피드백 / 버그 제보',
+    feedbackModalSubtitle:
+      '불편한 점, 오류, 원하는 기능을 알려주시면 빠르게 반영하겠습니다.',
+    feedbackCatBug: '버그 제보',
+    feedbackCatFeature: '기능 제안',
+    feedbackCatUx: '사용성 개선',
+    feedbackSummaryLabel: '한 줄 요약',
+    feedbackSummaryPlaceholder: '예: 이중결합 추가 후 구조 정리 시 고리 각도가 어긋남',
+    feedbackDescLabel: '상세 내용 (재현 방법 / 기대 동작)',
+    feedbackDescPlaceholder:
+      '어떤 상황에서 문제가 발생했거나 어떤 기능이 있으면 좋을지 편하게 적어주세요...',
+    feedbackIncludeSmiles: '현재 캔버스 구조(SMILES) 함께 첨부',
+    feedbackIncludeSmilesWarn: '미공개·기밀 화합물인 경우 체크 해제 상태를 유지하세요.',
+    feedbackEnvLabel: '자동 첨부되는 환경 정보 (구조 미포함)',
+    feedbackSubmitGithub: 'GitHub Issue로 제보',
+    feedbackCopyReport: '리포트 내용 복사',
+    feedbackCopied: '리포트 복사됨!',
+    feedbackOpenSourceNote: 'MIT License · OpenChemLib (BSD-3-Clause) · React / Lucide',
 
     importModalTitle: '구조 불러오기 (Import)',
     importPreviewTitle: '구조 미리보기',
@@ -737,18 +790,46 @@ export const I18N: Record<Language, TranslationBundle> = {
     statRings: 'Rings',
     copyShort: 'Copy',
     copiedShort: 'Copied',
+    iupacLookupBtn: 'Lookup IUPAC Name',
+    iupacManualHint: 'Queries external API (PubChem/CACTUS) only when clicked.',
     iupacSearchCas: 'Find CAS',
     iupacSearching: 'Searching...',
-    iupacGenerating: 'Generating IUPAC name...',
+    iupacGenerating: 'Looking up IUPAC name...',
     iupacLocalTag: 'Local est.',
-    iupacCannotGenerate: 'Unable to generate IUPAC name.',
-    iupacEmptyPlaceholder: 'Draw a structure to auto-generate its IUPAC name.',
+    iupacCannotGenerate: 'Unable to look up IUPAC name.',
+    iupacEmptyPlaceholder: 'Click the button below to look up the IUPAC name manually.',
     casNoMatch: 'No matching CAS Registry Number found.',
     casResultLabel: 'CAS Number (PubChem)',
     casCopyTitle: 'Copy CAS Number',
     casPubchemTitle: 'Open on PubChem',
+    privacyNoticeTitle: 'Local Only · Structures Never Sent to Server',
+    privacyNoticeDesc:
+      'All drawing and property calculations run locally in your browser. Structures are never sent to any server automatically.',
+    privacyNoticeExternalNote:
+      'External APIs (PubChem / CACTUS) are only called when you manually click IUPAC Lookup, Find CAS, or PubChem Import.',
     valenceWarningTitle: (n) => `Valence Warning${n === 1 ? '' : 's'} (${n})`,
     stereoChipTitle: 'IUPAC CIP Chiral Centers / E·Z Double Bonds',
+
+    feedbackBtn: 'Feedback',
+    feedbackTitle: 'Report a bug or suggest a feature',
+    feedbackModalTitle: 'Feedback / Bug Report',
+    feedbackModalSubtitle:
+      'Share bugs, usability issues, or feature ideas to help improve the editor.',
+    feedbackCatBug: 'Bug Report',
+    feedbackCatFeature: 'Feature Idea',
+    feedbackCatUx: 'UX / Usability',
+    feedbackSummaryLabel: 'Summary',
+    feedbackSummaryPlaceholder: 'e.g. Ring geometry distorts after cleaning double bond',
+    feedbackDescLabel: 'Details (Steps to reproduce / Expected behavior)',
+    feedbackDescPlaceholder:
+      'Describe what happened, what you expected, or what feature would help your workflow...',
+    feedbackIncludeSmiles: 'Attach current canvas structure (SMILES)',
+    feedbackIncludeSmilesWarn: 'Keep unchecked if working with confidential / unpublished compounds.',
+    feedbackEnvLabel: 'Auto-attached environment info (no structure included)',
+    feedbackSubmitGithub: 'Open GitHub Issue',
+    feedbackCopyReport: 'Copy Report',
+    feedbackCopied: 'Report Copied!',
+    feedbackOpenSourceNote: 'MIT License · OpenChemLib (BSD-3-Clause) · React / Lucide',
 
     importModalTitle: 'Import Structure',
     importPreviewTitle: 'Structure Preview',

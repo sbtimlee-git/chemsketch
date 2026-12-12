@@ -6,6 +6,7 @@ import {
   FlipHorizontal2,
   FlipVertical2,
   Maximize2,
+  MessageSquarePlus,
   Paintbrush,
   Palette,
   Redo2,
@@ -53,6 +54,7 @@ import {
   StereoLabels,
   ToolType,
 } from '../core/types';
+import { FeedbackModal } from './FeedbackModal';
 import { ExportModal, ImportModal } from './ImportExportModals';
 import { BondToolId, EditToolId, LeftPaletteFlyouts } from './LeftPaletteFlyouts';
 import { PropertiesPanel } from './PropertiesPanel';
@@ -153,6 +155,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
   const [showImport, setShowImport] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [showFeedback, setShowFeedback] = useState(false);
   const [showExamples, setShowExamples] = useState(false);
   const [showCopyMenu, setShowCopyMenu] = useState(false);
   const [showColorMenu, setShowColorMenu] = useState(false);
@@ -1332,6 +1335,17 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
           <button
             type="button"
+            data-feedback-btn
+            className="tool-chip feedback-topbar-btn"
+            onClick={() => setShowFeedback(true)}
+            title={t.feedbackTitle}
+          >
+            <MessageSquarePlus size={14} />
+            <span>{t.feedbackBtn}</span>
+          </button>
+
+          <button
+            type="button"
             className="tool-chip danger-chip"
             onClick={handleClear}
             disabled={!hasAnyContent}
@@ -1457,6 +1471,16 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           isEmbedded={isEmbedded}
           onSendToHost={handleSendToHost}
           onClose={() => setShowExport(false)}
+        />
+      )}
+
+      {showFeedback && (
+        <FeedbackModal
+          lang={lang}
+          smiles={properties.smiles}
+          atomCount={graph.atoms.length}
+          bondCount={graph.bonds.length}
+          onClose={() => setShowFeedback(false)}
         />
       )}
     </div>
