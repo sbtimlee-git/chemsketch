@@ -84,15 +84,14 @@ jobs:
           - **설치 없이 바로 실행**: `ChemSketch-Windows-Portable.exe` 다운로드 후 바로 실행 (Windows 10/11 기본 WebView2 사용).
           - *(참고: 코드 서명이 없는 베타 빌드이므로 Windows SmartScreen 경고가 뜨면 `추가 정보 → 실행`을 클릭해 주세요.)*
           "@
-          $exists = $true
-          try {
-            gh release view windows-latest | Out-Null
-          } catch {
-            $exists = $false
-          }
-          if (-not $exists) {
-            gh release create windows-latest release-assets/*.exe --title "ChemSketch Windows Desktop (Latest)" --notes $notes --latest
+          $ErrorActionPreference = "Continue"
+          gh release view windows-latest *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
+          $files = @(Get-ChildItem "release-assets/*.exe" | ForEach-Object { $_.FullName })
+          if (-not $releaseExists) {
+            gh release create windows-latest @files --title "ChemSketch Windows Desktop (Latest)" --notes $notes --latest
           } else {
-            gh release upload windows-latest release-assets/*.exe --clobber
+            gh release upload windows-latest @files --clobber
             gh release edit windows-latest --notes $notes
           }
