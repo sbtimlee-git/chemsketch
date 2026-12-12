@@ -168,50 +168,44 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
     }
   };
 
-  const handleSearchIupac = async (): Promise<IupacLookupResult | null> => {
-    const smi = properties.smiles.trim();
-    if (!smi) return null;
-    const cached = iupacCache.get(smi);
-    if (cached) {
-      setIupacResult(cached);
-      setIupacError(null);
-      return cached;
-    }
-
-    setIupacLoading(true);
-    setIupacError(null);
-    try {
-      const res = await fetchIupacNameForSmiles(smi);
-      if (activeSmilesRef.current !== smi) return null;
-      iupacCache.set(smi, res);
-      setIupacResult(res);
-      setIupacError(null);
-      return res;
-    } catch (err) {
-      if (activeSmilesRef.current !== smi) return null;
-      setIupacResult(null);
-      setIupacError(err instanceof Error ? err.message : t.iupacCannotGenerate);
-      return null;
-    } finally {
-      if (activeSmilesRef.current === smi) {
-        setIupacLoading(false);
-      }
-    }
-  };
-
-  const handleSearchCas = async () => {
+  const handleLookupIupacAndCas = async () => {
     const smi = properties.smiles.trim();
     if (!smi) return;
-    let targetIupac = iupacResult;
-    if (!targetIupac?.iupacName) {
-      targetIupac = await handleSearchIupac();
-    }
-    if (!targetIupac?.iupacName) return;
 
-    const name = targetIupac.iupacName;
-    const cached = casCache.get(name);
-    if (cached) {
-      setCasResult(cached);
+    // 1. Resolve IUPAC Name (from cache or external API on explicit click)
+    let resolvedIupac = iupacCache.get(smi) ?? null;
+    if (resolvedIupac) {
+      setIupacResult(resolvedIupac);
+      setIupacError(null);
+    } else {
+      setIupacLoading(true);
+      setIupacError(null);
+      try {
+        const res = await fetchIupacNameForSmiles(smi);
+        if (activeSmilesRef.current !== smi) return;
+        iupacCache.set(smi, res);
+        resolvedIupac = res;
+        setIupacResult(res);
+        setIupacError(null);
+      } catch (err) {
+        if (activeSmilesRef.current !== smi) return;
+        setIupacResult(null);
+        setIupacError(err instanceof Error ? err.message : t.iupacCannotGenerate);
+        return;
+      } finally {
+        if (activeSmilesRef.current === smi) {
+          setIupacLoading(false);
+        }
+      }
+    }
+
+    if (!resolvedIupac?.iupacName) return;
+
+    // 2. Immediately resolve CAS No. as part of the same single-click lookup
+    const name = resolvedIupac.iupacName;
+    const cachedCas = casCache.get(name);
+    if (cachedCas) {
+      setCasResult(cachedCas);
       setCasSearched(true);
       setCasError(null);
       return;
@@ -220,7 +214,7 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
     setCasLoading(true);
     setCasError(null);
     try {
-      const res = await fetchCasByIupacName(name, targetIupac.cid);
+      const res = await fetchCasByIupacName(name, resolvedIupac.cid);
       if (activeSmilesRef.current !== smi) return;
       casCache.set(name, res);
       setCasResult(res);
@@ -234,6 +228,11 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
       }
     }
   };
+
+  const lookupBusy = iupacLoading || casLoading;
+  const hasLookupOutput = Boolean(
+    iupacLoading || iupacResult || iupacError || casLoading || casSearched || casError
+  );
 
   const chiralCount = Object.keys(properties.stereo.atomStereo).length;
   const chiralCenterCount = properties.stereo.chiralAtomIds.length;
@@ -478,8 +477,8 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
             </div>
           )}
 
-      {/* Isomeric SMILES (rounded pill with left copy icon) */}
-      <div className="smiles-box">
+      {/* Unified Isomeric SMILES + Manual IUPAC / CAS Lookup Card */}
+      <div className="smiles-box" data-smiles-iupac-card>
         <div className="smiles-header">
           <span>Isomeric SMILES</span>
         </div>
@@ -503,109 +502,103 @@ const MoleculePropertyCard: React.FC<MoleculePropertyCardProps> = ({
               : 'Draw a structure to auto-generate Isomeric SMILES.'}
           </div>
         )}
-      </div>
 
-      {/* Manual IUPAC Name & CAS Number Lookup (only sends SMILES externally on explicit click) */}
-      <div className="iupac-box">
-        <div className="smiles-header">
-          <span>
-            IUPAC Name
-            {iupacResult?.source && <span className="source-tag">{iupacResult.source}</span>}
-          </span>
-        </div>
-
-        <div className="iupac-text">
-          {iupacLoading ? (
-            <span className="iupac-muted">
-              <Loader2 size={12} className="spin" /> {t.iupacGenerating}
-            </span>
-          ) : iupacResult ? (
-            <button
-              type="button"
-              data-iupac-pill
-              className="copy-pill-btn"
-              onClick={handleCopyIupac}
-              title={copiedIupac ? t.copiedShort : t.copyShort}
-            >
-              <span className="copy-pill-icon">
-                {copiedIupac ? <Check size={12} /> : <Copy size={12} />}
-              </span>
-              <span className="copy-pill-text">{iupacResult.iupacName}</span>
-            </button>
-          ) : iupacError ? (
-            <span className="iupac-muted">{t.iupacCannotGenerate}</span>
-          ) : (
-            <span className="iupac-muted">{t.iupacEmptyPlaceholder}</span>
-          )}
-        </div>
-
-        {/* Manual Lookup Action Buttons (IUPAC & CAS) */}
+        {/* Single Unified Manual IUPAC / CAS Lookup Button */}
         <div className="iupac-cas-footer">
           <button
             type="button"
-            data-iupac-search-btn
+            data-iupac-cas-btn
             className="mini-btn primary-mini cas-search-full-btn"
-            onClick={handleSearchIupac}
-            disabled={!properties.smiles || iupacLoading}
+            onClick={handleLookupIupacAndCas}
+            disabled={!properties.smiles || lookupBusy}
           >
-            {iupacLoading ? <Loader2 size={11} className="spin" /> : <Search size={11} />}
-            {iupacLoading ? t.iupacSearching : t.iupacLookupBtn}
-          </button>
-          <button
-            type="button"
-            data-cas-search-btn
-            className="mini-btn cas-search-full-btn"
-            onClick={handleSearchCas}
-            disabled={!properties.smiles || casLoading || iupacLoading}
-          >
-            {casLoading ? <Loader2 size={11} className="spin" /> : <Search size={11} />}
-            {casLoading ? t.iupacSearching : t.iupacSearchCas}
+            {lookupBusy ? <Loader2 size={12} className="spin" /> : <Search size={12} />}
+            {lookupBusy ? t.iupacSearching : t.iupacLookupBtn}
           </button>
         </div>
-
         <div className="iupac-manual-hint">{t.iupacManualHint}</div>
 
-        {casError && <div className="cas-note">{casError}</div>}
-
-        {casSearched && casResult && (
-          <div className="cas-results">
-            <div className="cas-label">CAS No.</div>
-            {casResult.casNumbers.length > 0 ? (
-              <div className="cas-chips">
-                {casResult.casNumbers.map((cas) => (
-                  <div key={cas} className="cas-chip-group">
-                    <button
-                      type="button"
-                      className="cas-chip mono"
-                      onClick={() => handleCopyCas(cas)}
-                      title={t.casCopyTitle}
-                    >
-                      {copiedCas === cas ? <Check size={10} /> : <Copy size={10} />}
-                      {cas}
-                    </button>
-                    <a
-                      href={`https://commonchemistry.cas.org/detail?cas_rn=${encodeURIComponent(cas)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="cas-ext-link"
-                      title={t.casPubchemTitle}
-                    >
-                      <ExternalLink size={10} />
-                    </a>
-                  </div>
-                ))}
+        {/* Combined IUPAC Name + CAS No. Results (shown once user clicks IUPAC / CAS) */}
+        {hasLookupOutput && (
+          <div className="smiles-lookup-results" data-iupac-cas-results>
+            <div className="lookup-section">
+              <div className="smiles-header">
+                <span>
+                  IUPAC Name
+                  {iupacResult?.source && <span className="source-tag">{iupacResult.source}</span>}
+                </span>
               </div>
-            ) : (
-              <div className="cas-note">
-                {t.casNoMatch}
-                {casResult.pubchemUrl && (
-                  <>
-                    {' '}
-                    <a href={casResult.pubchemUrl} target="_blank" rel="noopener noreferrer">
-                      PubChem
-                    </a>
-                  </>
-                )}
+              <div className="iupac-text">
+                {iupacLoading ? (
+                  <span className="iupac-muted">
+                    <Loader2 size={12} className="spin" /> {t.iupacGenerating}
+                  </span>
+                ) : iupacResult ? (
+                  <button
+                    type="button"
+                    data-iupac-pill
+                    className="copy-pill-btn"
+                    onClick={handleCopyIupac}
+                    title={copiedIupac ? t.copiedShort : t.copyShort}
+                  >
+                    <span className="copy-pill-icon">
+                      {copiedIupac ? <Check size={12} /> : <Copy size={12} />}
+                    </span>
+                    <span className="copy-pill-text">{iupacResult.iupacName}</span>
+                  </button>
+                ) : iupacError ? (
+                  <span className="iupac-muted">{t.iupacCannotGenerate}</span>
+                ) : null}
+              </div>
+            </div>
+
+            {(casLoading || casError || (casSearched && casResult)) && (
+              <div className="cas-results" data-cas-results>
+                <div className="cas-label">CAS No.</div>
+                {casLoading ? (
+                  <span className="iupac-muted">
+                    <Loader2 size={11} className="spin" /> {t.iupacSearching}
+                  </span>
+                ) : casError ? (
+                  <div className="cas-note">{casError}</div>
+                ) : casResult && casResult.casNumbers.length > 0 ? (
+                  <div className="cas-chips">
+                    {casResult.casNumbers.map((cas) => (
+                      <div key={cas} className="cas-chip-group">
+                        <button
+                          type="button"
+                          className="cas-chip mono"
+                          onClick={() => handleCopyCas(cas)}
+                          title={t.casCopyTitle}
+                        >
+                          {copiedCas === cas ? <Check size={10} /> : <Copy size={10} />}
+                          {cas}
+                        </button>
+                        <a
+                          href={`https://commonchemistry.cas.org/detail?cas_rn=${encodeURIComponent(cas)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="cas-ext-link"
+                          title={t.casPubchemTitle}
+                        >
+                          <ExternalLink size={10} />
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                ) : casResult ? (
+                  <div className="cas-note">
+                    {t.casNoMatch}
+                    {casResult.pubchemUrl && (
+                      <>
+                        {' '}
+                        <a href={casResult.pubchemUrl} target="_blank" rel="noopener noreferrer">
+                          PubChem
+                        </a>
+                      </>
+                    )}
+                  </div>
+                ) : null}
               </div>
             )}
           </div>

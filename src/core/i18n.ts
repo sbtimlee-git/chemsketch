@@ -488,7 +488,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     statRings: '고리',
     copyShort: '복사',
     copiedShort: '복사됨',
-    iupacLookupBtn: 'IUPAC 이름 조회',
+    iupacLookupBtn: 'IUPAC / CAS',
     iupacManualHint: '버튼 클릭 시에만 외부 API(PubChem/CACTUS)로 조회합니다.',
     iupacSearchCas: 'CAS 검색',
     iupacSearching: '조회 중...',
@@ -504,7 +504,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     privacyNoticeDesc:
       '모든 드로잉과 물성 계산은 브라우저 내부에서만 수행되며 서버로 자동 전송되지 않습니다.',
     privacyNoticeExternalNote:
-      '※ IUPAC 이름 조회 · CAS 검색 · PubChem 불러오기 버튼을 직접 클릭할 때만 외부 공개 API를 사용합니다.',
+      '※ IUPAC / CAS 조회 · PubChem 불러오기 버튼을 직접 클릭할 때만 외부 공개 API를 사용합니다.',
     valenceWarningTitle: (n) => `원자가 경고 (${n}건)`,
     stereoChipTitle: 'IUPAC CIP 입체 중심 / E·Z 이중결합',
 
@@ -790,7 +790,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     statRings: 'Rings',
     copyShort: 'Copy',
     copiedShort: 'Copied',
-    iupacLookupBtn: 'Lookup IUPAC Name',
+    iupacLookupBtn: 'IUPAC / CAS',
     iupacManualHint: 'Queries external API (PubChem/CACTUS) only when clicked.',
     iupacSearchCas: 'Find CAS',
     iupacSearching: 'Searching...',
@@ -806,7 +806,7 @@ export const I18N: Record<Language, TranslationBundle> = {
     privacyNoticeDesc:
       'All drawing and property calculations run locally in your browser. Structures are never sent to any server automatically.',
     privacyNoticeExternalNote:
-      'External APIs (PubChem / CACTUS) are only called when you manually click IUPAC Lookup, Find CAS, or PubChem Import.',
+      'External APIs (PubChem / CACTUS) are only called when you manually click IUPAC / CAS or PubChem Import.',
     valenceWarningTitle: (n) => `Valence Warning${n === 1 ? '' : 's'} (${n})`,
     stereoChipTitle: 'IUPAC CIP Chiral Centers / E·Z Double Bonds',
 

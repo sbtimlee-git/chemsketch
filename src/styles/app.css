@@ -2416,12 +2416,19 @@ body,
   color: #ffffff;
 }
 
-/* Manual IUPAC / CAS Lookup Row & Hint */
+/* Unified Manual IUPAC / CAS Lookup Row & Results inside SMILES Card */
 .iupac-cas-footer {
-  display: grid;
-  grid-template-columns: 1.25fr 1fr;
-  gap: 6px;
-  margin-top: 6px;
+  display: flex;
+  margin-top: 8px;
+}
+
+.iupac-cas-footer .cas-search-full-btn {
+  width: 100%;
+  justify-content: center;
+  height: 29px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
 .iupac-manual-hint {
@@ -2429,6 +2436,21 @@ body,
   font-size: 10px;
   line-height: 1.38;
   color: var(--text-muted);
+}
+
+.smiles-lookup-results {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lookup-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 /* Local-Only Privacy Notice Card (Right Panel Footer) */
