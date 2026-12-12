@@ -36,16 +36,19 @@ import {
   applySelectionColor,
   cloneSelection,
   flipSelection,
+  nextId,
   rotateSelection,
   scaleSelection,
 } from '../core/graphOps';
 import { I18N } from '../core/i18n';
 import { fromCdxml, toMolfile, toSdf } from '../core/molfile';
+import { extractGraphFromPngBlob, extractGraphFromSvgText } from '../core/smartImage';
 import { exportToPngBlob } from '../core/svgExport';
 import {
   ArrowStyle,
   Atom,
   Bond,
+  CanvasAnnotation,
   ExportPayload,
   Language,
   MoleculeGraph,
@@ -156,6 +159,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
   const [showImport, setShowImport] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
+  const [isDragOverCanvas, setIsDragOverCanvas] = useState(false);
   const [showExamples, setShowExamples] = useState(false);
   const [showCopyMenu, setShowCopyMenu] = useState(false);
   const [showColorMenu, setShowColorMenu] = useState(false);
@@ -278,22 +282,65 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
   const addGraphCenteredSelected = useCallback(
     (incoming: MoleculeGraph, toastMsg?: string) => {
-      if (incoming.atoms.length === 0) return;
-      const cx = incoming.atoms.reduce((s, a) => s + a.x, 0) / incoming.atoms.length;
-      const cy = incoming.atoms.reduce((s, a) => s + a.y, 0) / incoming.atoms.length;
+      const incAnns = incoming.annotations ?? [];
+      if (incoming.atoms.length === 0 && incAnns.length === 0) return;
+
+      // Compute centroid across atoms and annotations
+      const pts: Array<{ x: number; y: number }> = incoming.atoms.map((a) => ({ x: a.x, y: a.y }));
+      for (const ann of incAnns) {
+        if (ann.type === 'arrow') {
+          pts.push({ x: (ann.x1 + ann.x2) / 2, y: (ann.y1 + ann.y2) / 2 });
+        } else {
+          pts.push({ x: ann.x, y: ann.y });
+        }
+      }
+      const cx = pts.reduce((s, p) => s + p.x, 0) / Math.max(1, pts.length);
+      const cy = pts.reduce((s, p) => s + p.y, 0) / Math.max(1, pts.length);
       const center = getCanvasCenter();
       const offset = { x: center.x - cx, y: center.y - cy };
 
-      const { graph: nextGraph, pastedAtomIds, pastedBondIds } = cloneSelection(
+      const { graph: clonedGraph, pastedAtomIds, pastedBondIds } = cloneSelection(
         graph,
         incoming.atoms,
         incoming.bonds,
         offset
       );
+
+      // Clone any annotations (text, arrows, plus) with fresh IDs and the same offset
+      const pastedAnnIds = new Set<string>();
+      const clonedAnns: CanvasAnnotation[] = incAnns.map((ann) => {
+        const id = nextId('n');
+        pastedAnnIds.add(id);
+        if (ann.type === 'arrow') {
+          return {
+            ...ann,
+            id,
+            x1: ann.x1 + offset.x,
+            y1: ann.y1 + offset.y,
+            x2: ann.x2 + offset.x,
+            y2: ann.y2 + offset.y,
+          };
+        }
+        return {
+          ...ann,
+          id,
+          x: ann.x + offset.x,
+          y: ann.y + offset.y,
+        };
+      });
+
+      const nextGraph: MoleculeGraph =
+        clonedAnns.length > 0
+          ? {
+              ...clonedGraph,
+              annotations: [...(clonedGraph.annotations ?? []), ...clonedAnns],
+            }
+          : clonedGraph;
+
       commitGraph(nextGraph);
       setSelectedAtomIds(pastedAtomIds);
       setSelectedBondIds(pastedBondIds);
-      setSelectedAnnIds(new Set());
+      setSelectedAnnIds(pastedAnnIds);
       setActiveTool('select');
       showToast(toastMsg ?? t.toastAdded(incoming.name || 'Molecule'));
     },
@@ -578,26 +625,58 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     setHistoryState((prev) => ({ ...prev, idx: Math.min(prev.stack.length - 1, prev.idx + 1) }));
   }, []);
 
-  const getCopySubGraph = useCallback((): { atoms: Atom[]; bonds: Bond[]; subGraph: MoleculeGraph } | null => {
-    if (graph.atoms.length === 0) return null;
-    const targetAtomSet =
-      selectedAtomIds.size > 0 ? selectedAtomIds : new Set(graph.atoms.map((a) => a.id));
+  const getCopySubGraph = useCallback((): {
+    atoms: Atom[];
+    bonds: Bond[];
+    subGraph: MoleculeGraph;
+  } | null => {
+    const allAnns = graph.annotations ?? [];
+    if (graph.atoms.length === 0 && allAnns.length === 0) return null;
+
+    const hasExplicitSelection = selectedAtomIds.size > 0 || selectedAnnIds.size > 0;
+    const targetAtomSet = hasExplicitSelection
+      ? selectedAtomIds
+      : new Set(graph.atoms.map((a) => a.id));
     const copiedAtoms = graph.atoms.filter((a) => targetAtomSet.has(a.id));
-    if (copiedAtoms.length === 0) return null;
     const copiedBonds = graph.bonds.filter(
       (b) => targetAtomSet.has(b.from) && targetAtomSet.has(b.to)
     );
+    const copiedAnns = hasExplicitSelection
+      ? allAnns.filter((ann) => selectedAnnIds.has(ann.id))
+      : allAnns;
+
+    if (copiedAtoms.length === 0 && copiedAnns.length === 0) return null;
+
+    const copiedBondIds = new Set(copiedBonds.map((b) => b.id));
+    let copiedOffsets: MoleculeGraph['stereoLabelOffsets'];
+    if (graph.stereoLabelOffsets) {
+      const filtered: NonNullable<MoleculeGraph['stereoLabelOffsets']> = {};
+      for (const [k, v] of Object.entries(graph.stereoLabelOffsets)) {
+        const [, id] = k.split(':');
+        if (targetAtomSet.has(id) || copiedBondIds.has(id)) {
+          filtered[k] = v;
+        }
+      }
+      if (Object.keys(filtered).length > 0) copiedOffsets = filtered;
+    }
+
     return {
       atoms: copiedAtoms,
       bonds: copiedBonds,
-      subGraph: { atoms: copiedAtoms, bonds: copiedBonds, name: graph.name },
+      subGraph: {
+        atoms: copiedAtoms,
+        bonds: copiedBonds,
+        ...(copiedAnns.length > 0 ? { annotations: copiedAnns } : {}),
+        ...(copiedOffsets ? { stereoLabelOffsets: copiedOffsets } : {}),
+        name: graph.name,
+      },
     };
-  }, [graph, selectedAtomIds]);
+  }, [graph, selectedAtomIds, selectedAnnIds]);
 
   const copyStructureAsImage = useCallback(() => {
     const target = getCopySubGraph();
     if (!target) return;
-    const molfile = toMolfile(target.subGraph);
+    const molfile = target.atoms.length > 0 ? toMolfile(target.subGraph) : '';
     const clipEntry: {
       atoms: Atom[];
       bonds: Bond[];
@@ -644,7 +723,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
 
   const copyStructureAsMol = useCallback(() => {
     const target = getCopySubGraph();
-    if (!target) return;
+    if (!target || target.atoms.length === 0) return;
     const molfile = toMolfile(target.subGraph);
     const clipEntry = {
       atoms: target.atoms,
@@ -667,7 +746,73 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     showToast(t.toastMolCopied(target.atoms.length));
   }, [getCopySubGraph, showToast, t]);
 
-  // Global shortcuts: Undo/Redo, Copy/Paste (Ctrl+C / Ctrl+Shift+C / Ctrl+V), and Tool hotkeys
+  const handleDroppedFile = useCallback(
+    async (file: File) => {
+      const lower = file.name.toLowerCase();
+      try {
+        if (lower.endsWith('.png') || file.type === 'image/png' || file.type.startsWith('image/')) {
+          const extracted = await extractGraphFromPngBlob(file);
+          if (extracted) {
+            addGraphCenteredSelected(
+              extracted.graph,
+              t.toastPastedSmartImage(extracted.graph.atoms.length)
+            );
+          } else {
+            showToast(t.toastImageNoMetadataHint);
+          }
+          return;
+        }
+
+        const text = await file.text();
+        if (lower.endsWith('.svg') || file.type === 'image/svg+xml' || text.includes('chemsketch-data')) {
+          const parsedSvg = extractGraphFromSvgText(text);
+          if (parsedSvg) {
+            addGraphCenteredSelected(parsedSvg, t.toastPastedSmartSvg);
+          } else {
+            showToast(t.toastImageNoMetadataHint);
+          }
+          return;
+        }
+
+        if (lower.endsWith('.json')) {
+          const parsed = JSON.parse(text) as MoleculeGraph;
+          if (Array.isArray(parsed.atoms) && Array.isArray(parsed.bonds)) {
+            addGraphCenteredSelected(parsed, t.toastLoadedJson);
+            return;
+          }
+        } else if (lower.endsWith('.cdxml') || text.includes('<CDXML')) {
+          const parsed = fromCdxml(text, getCanvasCenter());
+          if (parsed.atoms.length > 0) {
+            addGraphCenteredSelected(parsed, t.toastPastedCdxml);
+            return;
+          }
+        } else if (lower.endsWith('.smi') || lower.endsWith('.smiles')) {
+          const firstLine = text.trim().split(/\r?\n/)[0] ?? '';
+          const [smi, ...rest] = firstLine.split(/\s+/);
+          if (smi) {
+            const parsed = smilesToGraph(
+              smi,
+              rest.join(' ') || file.name.replace(/\.[^.]+$/, ''),
+              getCanvasCenter()
+            );
+            addGraphCenteredSelected(parsed, t.toastPastedSmiles);
+            return;
+          }
+        } else {
+          const parsed = importMolOrSdf(text, getCanvasCenter());
+          if (parsed.atoms.length > 0) {
+            addGraphCenteredSelected(parsed, t.toastPastedMol);
+            return;
+          }
+        }
+      } catch {
+        showToast(t.toastImageNoMetadataHint);
+      }
+    },
+    [addGraphCenteredSelected, getCanvasCenter, showToast, t]
+  );
+
+  // Global shortcuts: Undo/Redo, Unified Smart Copy/Paste (Ctrl+C -> Smart PNG, Ctrl+Shift+C -> MOL, Ctrl+V), and Tool hotkeys
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -688,12 +833,12 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
       }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
-        if (graph.atoms.length === 0) return;
+        if (graph.atoms.length === 0 && (graph.annotations?.length ?? 0) === 0) return;
         e.preventDefault();
         if (e.shiftKey) {
-          copyStructureAsImage();
-        } else {
           copyStructureAsMol();
+        } else {
+          copyStructureAsImage();
         }
         return;
       }
@@ -751,6 +896,8 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
       const cd = e.clipboardData;
       const plainText = cd?.getData('text/plain') ?? '';
       const trimmed = plainText.trim();
+      const htmlText = cd?.getData('text/html') ?? '';
+      const svgText = cd?.getData('image/svg+xml') ?? '';
       const xmlText =
         cd?.getData('chemical/x-cdxml') ||
         cd?.getData('text/xml') ||
@@ -758,22 +905,28 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         '';
       const molMime = cd?.getData('chemical/x-mdl-molfile') || '';
       const files = Array.from(cd?.files ?? []);
+      const items = Array.from(cd?.items ?? []);
       const types = Array.from(cd?.types ?? []);
       const clip = clipboardRef.current;
 
+      // Gather any clipboard image file (from files or items — covers Chrome/Edge/Safari & PowerPoint copy)
+      let imageFile: File | null =
+        files.find((f) => f.type.startsWith('image/') || f.name.toLowerCase().endsWith('.png')) ??
+        null;
+      if (!imageFile) {
+        for (const item of items) {
+          if (item.kind === 'file' && item.type.startsWith('image/')) {
+            const f = item.getAsFile();
+            if (f) {
+              imageFile = f;
+              break;
+            }
+          }
+        }
+      }
+
       const matchesOwnMol =
         Boolean(clip && clip.atoms.length > 0 && clip.mode === 'mol' && trimmed && trimmed === clip.molSignature.trim());
-      const matchesOwnImage =
-        Boolean(
-          clip &&
-            clip.atoms.length > 0 &&
-            clip.mode === 'image' &&
-            !trimmed &&
-            !xmlText.trim() &&
-            files.length === 1 &&
-            clip.pngByteSize !== undefined &&
-            files[0].size === clip.pngByteSize
-        );
       const emptyClipboardLocalFallback =
         Boolean(
           clip &&
@@ -781,11 +934,13 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             !clip.wroteSystemClipboard &&
             !trimmed &&
             !xmlText.trim() &&
+            !imageFile &&
             files.length === 0 &&
             types.length === 0
         );
 
-      if (clip && (matchesOwnMol || matchesOwnImage || emptyClipboardLocalFallback)) {
+      // Same-session fast-path for MOL copy or restricted sandbox clipboard fallback
+      if (clip && (matchesOwnMol || emptyClipboardLocalFallback)) {
         e.preventDefault();
         clip.pasteCount += 1;
         const offset = { x: 30 * clip.pasteCount, y: 30 * clip.pasteCount };
@@ -803,6 +958,24 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         return;
       }
 
+      // 1. Smart SVG paste (<metadata id="chemsketch-data">)
+      const svgCandidate = svgText.includes('chemsketch-data')
+        ? svgText
+        : plainText.includes('chemsketch-data')
+        ? plainText
+        : htmlText.includes('chemsketch-data')
+        ? htmlText
+        : '';
+      if (svgCandidate) {
+        const parsedSvg = extractGraphFromSvgText(svgCandidate);
+        if (parsedSvg) {
+          e.preventDefault();
+          addGraphCenteredSelected(parsedSvg, t.toastPastedSmartSvg);
+          return;
+        }
+      }
+
+      // 2. ChemDraw CDXML
       const cdxmlCandidate = xmlText.includes('<CDXML') || xmlText.includes('<cdxml')
         ? xmlText
         : plainText.includes('<CDXML') || plainText.includes('<cdxml')
@@ -821,6 +994,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         }
       }
 
+      // 3. MDL MOLfile / SDF
       const molCandidate = molMime || plainText;
       if (
         molCandidate.includes('V2000') ||
@@ -839,7 +1013,8 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         }
       }
 
-      if (trimmed) {
+      // 4. Plain SMILES text
+      if (trimmed && !imageFile) {
         const firstLine = trimmed.split(/\r?\n/)[0]?.trim() ?? '';
         const candidateSmiles = firstLine.split(/\s+/)[0] ?? '';
         if (candidateSmiles.length >= 2 && candidateSmiles.length <= 500 && !trimmed.includes('\n')) {
@@ -856,12 +1031,61 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         }
       }
 
+      // 5. Smart PNG paste (works across tabs AND round-trip from PowerPoint via iTXt chunk or invisible LSB!)
+      const isCdxBinary = types.some((tpe) => tpe.toLowerCase().includes('cdx'));
+      if (imageFile) {
+        e.preventDefault();
+        const blobToRead = imageFile;
+        extractGraphFromPngBlob(blobToRead)
+          .then((extracted) => {
+            if (extracted) {
+              addGraphCenteredSelected(
+                extracted.graph,
+                t.toastPastedSmartImage(extracted.graph.atoms.length)
+              );
+            } else {
+              showToast(isCdxBinary ? t.toastPastedCdxHint : t.toastImageNoMetadataHint);
+            }
+          })
+          .catch(() => {
+            showToast(isCdxBinary ? t.toastPastedCdxHint : t.toastImageNoMetadataHint);
+          });
+        return;
+      }
+
+      // 6. Fallback: HTML clipboard containing embedded data:image/png;base64,...
+      const dataUrlMatch = htmlText.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/i);
+      if (dataUrlMatch && dataUrlMatch[1]) {
+        e.preventDefault();
+        try {
+          const bin = atob(dataUrlMatch[1]);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          const pngBlob = new Blob([arr], { type: 'image/png' });
+          extractGraphFromPngBlob(pngBlob)
+            .then((extracted) => {
+              if (extracted) {
+                addGraphCenteredSelected(
+                  extracted.graph,
+                  t.toastPastedSmartImage(extracted.graph.atoms.length)
+                );
+              } else {
+                showToast(t.toastImageNoMetadataHint);
+              }
+            })
+            .catch(() => showToast(t.toastImageNoMetadataHint));
+        } catch {
+          showToast(t.toastImageNoMetadataHint);
+        }
+        return;
+      }
+
       const hasExternalImageOrBinary =
         files.length > 0 ||
         types.some((tpe) => tpe.startsWith('image/') || tpe.toLowerCase().includes('cdx'));
       if (hasExternalImageOrBinary) {
         e.preventDefault();
-        showToast(t.toastPastedCdxHint);
+        showToast(isCdxBinary ? t.toastPastedCdxHint : t.toastImageNoMetadataHint);
       }
     };
 
@@ -1241,9 +1465,10 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           <div className="dropdown-wrap">
             <button
               type="button"
+              data-copy-menu-btn
               className="tool-chip"
               onClick={() => setShowCopyMenu((v) => !v)}
-              disabled={graph.atoms.length === 0}
+              disabled={!hasAnyContent}
               title={t.copyTitle}
             >
               <Copy size={14} />
@@ -1253,6 +1478,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
               <div className="dropdown-menu" onMouseLeave={() => setShowCopyMenu(false)}>
                 <button
                   type="button"
+                  data-copy-smart-png
                   className="dropdown-item"
                   onClick={() => {
                     copyStructureAsImage();
@@ -1263,10 +1489,11 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
                     <strong>{t.copyPngTitle}</strong>
                     <div className="muted">{t.copyPngSub}</div>
                   </div>
-                  <span className="tag">Ctrl+Shift+C</span>
+                  <span className="tag">Ctrl+C</span>
                 </button>
                 <button
                   type="button"
+                  data-copy-mol
                   className="dropdown-item"
                   onClick={() => {
                     copyStructureAsMol();
@@ -1277,7 +1504,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
                     <strong>{t.copyMolTitle}</strong>
                     <div className="muted">{t.copyMolSub}</div>
                   </div>
-                  <span className="tag">Ctrl+C</span>
+                  <span className="tag">Ctrl+Shift+C</span>
                 </button>
                 <button
                   type="button"
@@ -1399,8 +1626,31 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
           onExpandAllGroups={handleExpandAllGroups}
         />
 
-        {/* Center Interactive Drawing Canvas */}
-        <main className="canvas-area" ref={canvasAreaRef}>
+        {/* Center Interactive Drawing Canvas (supports Smart PNG/SVG/MOL/SDF/JSON drag-and-drop) */}
+        <main
+          className={`canvas-area ${isDragOverCanvas ? 'is-drag-over' : ''}`}
+          ref={canvasAreaRef}
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types?.includes('Files')) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+              if (!isDragOverCanvas) setIsDragOverCanvas(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsDragOverCanvas(false);
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragOverCanvas(false);
+            const dropped = e.dataTransfer?.files?.[0];
+            if (dropped) {
+              void handleDroppedFile(dropped);
+            }
+          }}
+        >
           <SketchCanvas
             lang={lang}
             graph={graph}
@@ -1424,6 +1674,15 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
             onCommitGraph={commitGraph}
             onRevertLastCommit={revertLastCommit}
           />
+          {isDragOverCanvas && (
+            <div className="canvas-drop-overlay" data-drop-overlay>
+              <div className="canvas-drop-card">
+                <Upload size={26} />
+                <strong>{t.dropOverlayTitle}</strong>
+                <span>{t.dropOverlaySub}</span>
+              </div>
+            </div>
+          )}
           <div className="status-bar">
             <span>{t.toolHints[activeTool]}</span>
             <span className="status-right">{t.statusShortcutRight}</span>

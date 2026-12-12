@@ -272,10 +272,15 @@ export interface TranslationBundle {
   toastMolCopied: (count: number) => string;
   toastSmilesCopied: string;
   toastPastedInternal: string;
+  toastPastedSmartImage: (atoms: number) => string;
+  toastPastedSmartSvg: string;
   toastPastedCdxml: string;
   toastPastedMol: string;
   toastPastedSmiles: string;
   toastPastedCdxHint: string;
+  toastImageNoMetadataHint: string;
+  dropOverlayTitle: string;
+  dropOverlaySub: string;
   toastCleaned: string;
   toastCleanFailed: string;
   toastExpandedGroups: string;
@@ -318,11 +323,11 @@ export const I18N: Record<Language, TranslationBundle> = {
     chiralStarToggleTitle: 'Chiral Center 별표(*) 표시 토글',
     examples: '예시 ▾',
     copy: '복사 ▾',
-    copyTitle: 'PowerPoint 이미지 또는 ChemDraw MOL 형식으로 복사',
-    copyPngTitle: 'PPT / 문서 이미지 복사',
-    copyPngSub: '투명 배경 고해상도 PNG (PowerPoint Ctrl+V)',
-    copyMolTitle: 'ChemDraw 구조 복사',
-    copyMolSub: 'MDL V2000 MOL (ChemDraw · 내부 붙여넣기)',
+    copyTitle: '스마트 이미지(PPT · 재편집 겸용) 또는 ChemDraw MOL 복사',
+    copyPngTitle: '스마트 이미지 복사 (PPT · ChemSketch 겸용)',
+    copyPngSub: '구조 데이터 내장 투명 PNG (PPT 붙여넣기 + 재복사·재편집 지원)',
+    copyMolTitle: 'ChemDraw 구조 복사 (MOL)',
+    copyMolSub: 'MDL V2000 MOL 텍스트 (ChemDraw 붙여넣기용)',
     copySmilesTitle: 'SMILES 복사',
     copySmilesSub: '입체화학 포함 Isomeric SMILES',
     importBtn: '불러오기',
@@ -549,14 +554,14 @@ export const I18N: Record<Language, TranslationBundle> = {
     importLoadBtn: '불러오기',
     importMolLabel: 'MDL MOLfile (V2000/V3000) 또는 SDF 텍스트',
     importMolPlaceholder: 'MOLfile 또는 SDF 블록을 붙여넣으세요...',
-    importFileTitle: '파일 선택 (.mol, .sdf, .smi, .json)',
-    importFileDesc: 'ChemDraw, RDKit, DockStudio에서 내보낸 구조 파일을 바로 불러옵니다.',
+    importFileTitle: '파일 선택 (.png, .svg, .mol, .sdf, .smi, .json)',
+    importFileDesc: 'ChemSketch 스마트 이미지(.png/.svg) 및 ChemDraw·RDKit·DockStudio 구조 파일을 불러옵니다.',
     exportModalTitle: '구조 내보내기 (Export)',
     exportCopyText: '텍스트 복사',
     exportCopiedClipboard: '클립보드 복사됨',
     exportDownloadExt: (ext) => `.${ext} 다운로드`,
     exportSendHost: 'DockStudio로 전송',
-    exportImageTitle: '이미지 내보내기 (반응식·입체표기 포함)',
+    exportImageTitle: '스마트 이미지 내보내기 (재편집 가능한 구조 데이터 내장)',
     exportTransparentBg: '투명 배경',
     exportSvgBtn: 'SVG 벡터',
     exportPngBtn: 'PNG 고해상도 (3x)',
@@ -568,17 +573,26 @@ export const I18N: Record<Language, TranslationBundle> = {
     toastSentHost: 'DockStudio / 호스트 앱으로 구조를 전송했습니다.',
     toastShareCopied: '공유 링크를 클립보드에 복사했습니다!',
     toastShareFailed: '링크 복사에 실패했습니다.',
-    toastPngCopied: 'PPT / 문서용 이미지로 복사했습니다 (PowerPoint에서 Ctrl+V)',
+    toastPngCopied: '스마트 이미지로 복사했습니다 (PPT 붙여넣기 · ChemSketch 재편집 겸용 / ChemDraw용 MOL은 Ctrl+Shift+C)',
     toastPngFailed: '이미지 복사에 실패했습니다. 브라우저 클립보드 권한을 확인해주세요.',
     toastPngUnsupported: '이 브라우저에서는 PNG 이미지 클립보드 복사를 지원하지 않습니다.',
-    toastMolCopied: (count) => `${count}개 원자 복사됨 (ChemDraw · 내부 붙여넣기 / PPT 이미지는 Ctrl+Shift+C)`,
+    toastMolCopied: (count) => `${count}개 원자 MOL 복사됨 (ChemDraw 붙여넣기용 / PPT 스마트 이미지는 Ctrl+C)`,
     toastSmilesCopied: 'Isomeric SMILES를 복사했습니다.',
     toastPastedInternal: '구조를 붙여넣었습니다.',
+    toastPastedSmartImage: (atoms) =>
+      atoms > 0
+        ? `스마트 이미지에서 원본 구조를 복원했습니다 (${atoms}개 원자)`
+        : '스마트 이미지에서 원본 주석을 복원했습니다.',
+    toastPastedSmartSvg: '스마트 SVG에서 원본 구조를 복원했습니다.',
     toastPastedCdxml: 'ChemDraw(CDXML) 구조를 붙여넣었습니다.',
     toastPastedMol: '외부 구조(MOL)를 붙여넣었습니다.',
     toastPastedSmiles: '외부 구조(SMILES)를 붙여넣었습니다.',
     toastPastedCdxHint:
       'ChemDraw 기본 복사(CDX)는 브라우저에서 읽을 수 없습니다. ChemDraw에서 [Copy As → SMILES / MOL Text] 후 붙여넣어 주세요.',
+    toastImageNoMetadataHint:
+      '이 이미지에는 내장 구조 데이터가 없습니다. PPT에서 크기를 줄인 경우 우클릭 [그림으로 저장] 후 캔버스로 드래그 앤 드롭하면 원본 구조를 복원할 수 있습니다.',
+    dropOverlayTitle: '여기에 구조 파일을 놓으세요',
+    dropOverlaySub: '스마트 PNG / SVG · MOL · SDF · JSON 지원',
     toastCleaned: '구조를 정리했습니다.',
     toastCleanFailed: '구조 정리에 실패했습니다. 구조를 확인해주세요.',
     toastExpandedGroups: '모든 작용기 약어를 개별 원자로 펼쳤습니다.',
@@ -620,11 +634,11 @@ export const I18N: Record<Language, TranslationBundle> = {
     chiralStarToggleTitle: 'Toggle Chiral Center asterisks (*)',
     examples: 'Examples ▾',
     copy: 'Copy ▾',
-    copyTitle: 'Copy as PowerPoint PNG image or ChemDraw MOL',
-    copyPngTitle: 'Copy as PPT / Document Image',
-    copyPngSub: 'Transparent high-res PNG (Ctrl+V in PowerPoint)',
-    copyMolTitle: 'Copy ChemDraw Structure',
-    copyMolSub: 'MDL V2000 MOL (ChemDraw & internal paste)',
+    copyTitle: 'Copy as Smart Image (PPT & re-editable) or ChemDraw MOL',
+    copyPngTitle: 'Smart Image Copy (PPT & ChemSketch)',
+    copyPngSub: 'Transparent PNG with embedded lossless structure (PPT Ctrl+V & round-trip)',
+    copyMolTitle: 'Copy ChemDraw Structure (MOL)',
+    copyMolSub: 'MDL V2000 MOL text (for pasting into ChemDraw)',
     copySmilesTitle: 'Copy SMILES',
     copySmilesSub: 'Isomeric SMILES with stereochemistry',
     importBtn: 'Import',
@@ -851,14 +865,14 @@ export const I18N: Record<Language, TranslationBundle> = {
     importLoadBtn: 'Load',
     importMolLabel: 'MDL MOLfile (V2000/V3000) or SDF Text',
     importMolPlaceholder: 'Paste MOLfile or SDF block here...',
-    importFileTitle: 'Select file (.mol, .sdf, .smi, .json)',
-    importFileDesc: 'Import structures exported from ChemDraw, RDKit, or DockStudio.',
+    importFileTitle: 'Select file (.png, .svg, .mol, .sdf, .smi, .json)',
+    importFileDesc: 'Import ChemSketch Smart Images (.png/.svg) or structures from ChemDraw, RDKit, and DockStudio.',
     exportModalTitle: 'Export Structure',
     exportCopyText: 'Copy Text',
     exportCopiedClipboard: 'Copied!',
     exportDownloadExt: (ext) => `Download .${ext}`,
     exportSendHost: 'Send to DockStudio',
-    exportImageTitle: 'Export Image (includes annotations & stereo)',
+    exportImageTitle: 'Export Smart Image (embeds re-editable structure data)',
     exportTransparentBg: 'Transparent background',
     exportSvgBtn: 'SVG Vector',
     exportPngBtn: 'High-Res PNG (3x)',
@@ -870,17 +884,26 @@ export const I18N: Record<Language, TranslationBundle> = {
     toastSentHost: 'Sent structure to DockStudio / Host App.',
     toastShareCopied: 'Shareable link copied to clipboard!',
     toastShareFailed: 'Failed to copy link.',
-    toastPngCopied: 'Copied transparent PNG image (Ctrl+V in PowerPoint)',
+    toastPngCopied: 'Copied Smart PNG (Ctrl+V in PowerPoint & re-editable in ChemSketch · Ctrl+Shift+C for ChemDraw MOL)',
     toastPngFailed: 'Image copy failed. Check browser clipboard permissions.',
     toastPngUnsupported: 'PNG clipboard copy is not supported in this browser.',
-    toastMolCopied: (count) => `Copied ${count} atoms (ChemDraw & internal paste · Ctrl+Shift+C for PPT image)`,
+    toastMolCopied: (count) => `Copied ${count} atoms as MOL (ChemDraw paste · Ctrl+C for PPT Smart Image)`,
     toastSmilesCopied: 'Copied Isomeric SMILES.',
     toastPastedInternal: 'Pasted structure.',
+    toastPastedSmartImage: (atoms) =>
+      atoms > 0
+        ? `Restored editable structure from Smart Image (${atoms} atoms)`
+        : 'Restored editable annotations from Smart Image.',
+    toastPastedSmartSvg: 'Restored editable structure from Smart SVG.',
     toastPastedCdxml: 'Pasted ChemDraw (CDXML) structure.',
     toastPastedMol: 'Pasted external structure (MOL).',
     toastPastedSmiles: 'Pasted external structure (SMILES).',
     toastPastedCdxHint:
       'Browser cannot read binary ChemDraw CDX directly. Use [Copy As → SMILES / MOL Text] in ChemDraw.',
+    toastImageNoMetadataHint:
+      'No embedded ChemSketch data found in this image. If resized in PowerPoint, right-click [Save as Picture] and drag-drop the PNG onto the canvas.',
+    dropOverlayTitle: 'Drop structure file here',
+    dropOverlaySub: 'Supports Smart PNG / SVG · MOL · SDF · JSON',
     toastCleaned: 'Cleaned 2D layout.',
     toastCleanFailed: 'Clean 2D failed. Please check the structure.',
     toastExpandedGroups: 'Expanded all functional group abbreviations.',

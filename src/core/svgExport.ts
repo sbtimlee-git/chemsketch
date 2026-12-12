@@ -12,6 +12,12 @@ import {
   shouldPutHydrogensOnLeft,
 } from './geometry';
 import { computeRichLineTspans, parseRichTextLines } from './richText';
+import {
+  buildSvgMetadataElement,
+  embedLsbInImageData,
+  injectPngMetadataChunk,
+  serializeSmartGraph,
+} from './smartImage';
 import { ArrowStyle, Atom, Bond, MoleculeGraph, StereoLabels } from './types';
 
 export interface RenderAtomLabel {
@@ -968,8 +974,11 @@ export function exportToSvgString(
     ? ''
     : `<rect x="${vx.toFixed(2)}" y="${vy.toFixed(2)}" width="${vw.toFixed(2)}" height="${vh.toFixed(2)}" fill="#ffffff" />`;
 
+  const metadataTag = buildSvgMetadataElement(graph);
+
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(vw)}" height="${Math.round(vh)}" viewBox="${vx.toFixed(2)} ${vy.toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}">`,
+    metadataTag,
     bgRect,
     ...bondParts,
     ...atomParts,
@@ -980,7 +989,8 @@ export function exportToSvgString(
 }
 
 /**
- * Rasterize SVG string to a crisp high-DPI PNG Blob for download.
+ * Rasterize SVG string to a crisp high-DPI Smart PNG Blob embedding lossless structure data
+ * via BOTH Layer 1 (standard PNG iTXt chunk) and Layer 2 (re-encode-resilient invisible top-margin LSB).
  */
 export async function exportToPngBlob(
   graph: MoleculeGraph,
@@ -993,7 +1003,7 @@ export async function exportToPngBlob(
     showChiralAsterisks?: boolean;
   } = {}
 ): Promise<Blob> {
-  const { scale = 3 } = options;
+  const { scale = 3, transparent = false } = options;
   const svgStr = exportToSvgString(graph, options);
   const svgBlob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(svgBlob);
@@ -1009,17 +1019,42 @@ export async function exportToPngBlob(
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.width * scale));
     canvas.height = Math.max(1, Math.round(img.height * scale));
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('Canvas 2D context unavailable');
+    if (!transparent) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
     ctx.scale(scale, scale);
     ctx.drawImage(img, 0, 0);
 
-    return await new Promise<Blob>((resolve, reject) => {
+    const smartJson = serializeSmartGraph(graph);
+
+    // Layer 2: Invisible top-margin LSB encoding (survives PowerPoint PNG re-encoding & white flattening)
+    try {
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      if (embedLsbInImageData(imgData, smartJson, transparent)) {
+        ctx.putImageData(imgData, 0, 0);
+      }
+    } catch {
+      // Non-fatal; Layer 1 iTXt chunk still embeds full payload
+    }
+
+    const rawBlob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob((blob) => {
         if (blob) resolve(blob);
         else reject(new Error('PNG 생성에 실패했습니다.'));
       }, 'image/png');
     });
+
+    // Layer 1: Standard PNG iTXt chunk (lossless, unlimited size, survives Save As Picture & native PNG copy)
+    try {
+      const rawBytes = new Uint8Array(await rawBlob.arrayBuffer());
+      const enriched = injectPngMetadataChunk(rawBytes, smartJson);
+      return new Blob([enriched as unknown as BlobPart], { type: 'image/png' });
+    } catch {
+      return rawBlob;
+    }
   } finally {
     URL.revokeObjectURL(url);
   }

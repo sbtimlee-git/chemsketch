@@ -59,6 +59,15 @@ import {
 } from './graphOps';
 import { fromCdxml, fromMolfile, toMolfile, toSdf } from './molfile';
 import {
+  deserializeSmartGraph,
+  embedLsbInImageData,
+  extractGraphFromSvgText,
+  extractLsbFromImageData,
+  extractPngMetadataChunk,
+  injectPngMetadataChunk,
+  serializeSmartGraph,
+} from './smartImage';
+import {
   computeArrowRenderData,
   computeAtomSymbolDecorations,
   computeBondPrimitives,
@@ -1755,5 +1764,72 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(optInUrl).toContain('https://github.com/sbtimlee-git/chemsketch/issues/new?');
     expect(optInUrl).toContain('labels=bug');
     expect(decodeURIComponent(optInUrl)).toContain('CC(=O)Oc1ccccc1C(=O)O');
+  });
+
+  it('embeds and restores lossless MoleculeGraph via Smart PNG (iTXt + transparent & white-flattened LSB) and Smart SVG metadata', () => {
+    const complexGraph: MoleculeGraph = {
+      name: 'SmartRoundTrip',
+      atoms: [
+        { id: 'a1', element: 'C', x: 100.25, y: 120.5, charge: 0, color: '#2563eb' },
+        { id: 'a2', element: 'O', x: 146.25, y: 120.5, charge: -1, chargeStyle: 'circled' },
+      ],
+      bonds: [{ id: 'b1', from: 'a1', to: 'a2', order: 1, stereo: 'wedge', color: '#dc2626' }],
+      annotations: [
+        { id: 'n1', type: 'text', x: 123, y: 90, text: '<b>H<sub>2</sub>SO<sub>4</sub></b>', fontSize: 15 },
+        { id: 'n2', type: 'arrow', x1: 180, y1: 120, x2: 260, y2: 120, style: 'curved', curveOffset: -30 },
+      ],
+      stereoLabelOffsets: { 'rs:a1': { x: 8, y: -12 } },
+    };
+
+    const payload = serializeSmartGraph(complexGraph);
+
+    // 1. Layer 1: PNG iTXt chunk injection & extraction on minimal valid PNG (sig + IEND)
+    const minimalPng = new Uint8Array([
+      137, 80, 78, 71, 13, 10, 26, 10, // PNG signature
+      0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130, // IEND chunk
+    ]);
+    const smartPng = injectPngMetadataChunk(minimalPng, payload);
+    const extractedChunk = extractPngMetadataChunk(smartPng);
+    expect(extractedChunk).toBe(payload);
+    const fromChunk = deserializeSmartGraph(extractedChunk!);
+    expect(fromChunk?.atoms).toHaveLength(2);
+    expect(fromChunk?.atoms[0].color).toBe('#2563eb');
+    expect(fromChunk?.atoms[1].chargeStyle).toBe('circled');
+    expect(fromChunk?.annotations).toHaveLength(2);
+    expect(fromChunk?.stereoLabelOffsets?.['rs:a1']).toEqual({ x: 8, y: -12 });
+
+    // 2. Layer 2a: Transparent PNG alpha-LSB encoding & extraction
+    const w = 300;
+    const h = 40;
+    const transBuf = new Uint8ClampedArray(w * h * 4); // initialized to RGBA(0,0,0,0)
+    const embedded = embedLsbInImageData({ width: w, height: h, data: transBuf }, payload, true);
+    expect(embedded).toBe(true);
+    // Visually invisible: every alpha must be <= 1
+    for (let i = 3; i < transBuf.length; i += 4) {
+      expect(transBuf[i]).toBeLessThanOrEqual(1);
+    }
+    const fromAlphaLsb = extractLsbFromImageData({ width: w, height: h, data: transBuf });
+    expect(fromAlphaLsb).toBe(payload);
+
+    // 3. Layer 2b: Simulate PowerPoint stripping iTXt AND flattening transparent PNG onto a solid white slide!
+    const flattenedBuf = new Uint8ClampedArray(w * h * 4);
+    for (let p = 0; p < w * h; p++) {
+      const a = transBuf[p * 4 + 3] / 255;
+      const composited = Math.round(0 * a + 255 * (1 - a));
+      flattenedBuf[p * 4] = composited;
+      flattenedBuf[p * 4 + 1] = composited;
+      flattenedBuf[p * 4 + 2] = composited;
+      flattenedBuf[p * 4 + 3] = 255;
+    }
+    const fromFlattenedLsb = extractLsbFromImageData({ width: w, height: h, data: flattenedBuf });
+    expect(fromFlattenedLsb).toBe(payload);
+
+    // 4. Layer 3: Smart SVG <metadata> round-trip
+    const svg = exportToSvgString(complexGraph);
+    expect(svg).toContain('<metadata id="chemsketch-data">');
+    const fromSvg = extractGraphFromSvgText(svg);
+    expect(fromSvg?.atoms).toHaveLength(2);
+    expect(fromSvg?.bonds[0].stereo).toBe('wedge');
+    expect(fromSvg?.annotations?.[0].type).toBe('text');
   });
 });

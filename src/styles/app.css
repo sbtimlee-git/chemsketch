@@ -2684,3 +2684,42 @@ body,
   text-decoration: underline;
 }
 
+/* Canvas Drag-and-Drop Overlay for Smart PNG/SVG/MOL/SDF/JSON */
+.canvas-drop-overlay {
+  position: absolute;
+  inset: 12px;
+  z-index: 40;
+  border-radius: 14px;
+  border: 2px dashed var(--accent);
+  background: rgba(239, 246, 255, 0.86);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.canvas-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 26px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #bfdbfe;
+  box-shadow: 0 12px 30px rgba(37, 99, 235, 0.16);
+  color: #1e40af;
+}
+
+.canvas-drop-card strong {
+  font-size: 14px;
+  color: #0f172a;
+}
+
+.canvas-drop-card span {
+  font-size: 12px;
+  color: #475569;
+}
+
+

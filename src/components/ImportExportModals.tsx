@@ -8,6 +8,7 @@ import {
 } from '../core/chemEngine';
 import { I18N } from '../core/i18n';
 import { fromCdxml } from '../core/molfile';
+import { extractGraphFromPngBlob, extractGraphFromSvgText } from '../core/smartImage';
 import { exportToPngBlob, exportToSvgString } from '../core/svgExport';
 import { ExportPayload, Language, MoleculeGraph, StereoLabels } from '../core/types';
 
@@ -126,8 +127,36 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     if (!file) return;
     setError(null);
     try {
-      const text = await file.text();
       const lower = file.name.toLowerCase();
+      if (lower.endsWith('.png') || file.type === 'image/png') {
+        const extracted = await extractGraphFromPngBlob(file);
+        if (!extracted) {
+          throw new Error(t.toastImageNoMetadataHint);
+        }
+        if (hasExistingWork) {
+          openPreviewConfirmation(extracted.graph);
+        } else {
+          onAddGraph(extracted.graph);
+          onClose();
+        }
+        return;
+      }
+
+      const text = await file.text();
+      if (lower.endsWith('.svg') || file.type === 'image/svg+xml' || text.includes('chemsketch-data')) {
+        const parsedSvg = extractGraphFromSvgText(text);
+        if (!parsedSvg) {
+          throw new Error(t.toastImageNoMetadataHint);
+        }
+        if (hasExistingWork) {
+          openPreviewConfirmation(parsedSvg);
+        } else {
+          onAddGraph(parsedSvg);
+          onClose();
+        }
+        return;
+      }
+
       if (hasExistingWork) {
         let parsed: MoleculeGraph;
         if (lower.endsWith('.json')) {
@@ -351,7 +380,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".mol,.sdf,.smi,.smiles,.json,.txt"
+                accept=".png,.svg,.mol,.sdf,.smi,.smiles,.json,.txt"
                 style={{ display: 'none' }}
                 onChange={handleFileChange}
               />
