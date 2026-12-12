@@ -1,0 +1,98 @@
+name: Build Windows Desktop App (Tauri + EMF)
+
+on:
+  push:
+    branches: ['main']
+    paths:
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.ts'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-desktop
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run frontend unit tests
+        run: npm test
+
+      - name: Run Rust EMF & PowerPoint GVML unit tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build Tauri v2 Windows Desktop App (Portable + NSIS Installer)
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
+
+      - name: Prepare Windows release binaries
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item "src-tauri/target/release/chemsketch.exe" "release-assets/ChemSketch-Windows-Portable.exe"
+          $nsis = Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          if ($nsis) {
+            Copy-Item $nsis.FullName "release-assets/ChemSketch-Windows-Setup.exe"
+          }
+          Get-ChildItem release-assets
+
+      - name: Upload Windows Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: chemsketch-windows-x64
+          path: release-assets/*.exe
+
+      - name: Publish to GitHub Release (windows-latest)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $notes = @"
+          ## ChemSketch Windows Desktop Edition (Tauri v2 + Native Win32 EMF)
+
+          - **PowerPoint 양방향 무손실 복사·붙여넣기 (`Ctrl+C` / `Ctrl+V`)**:
+            - `Ctrl+C`로 복사하면 Windows 네이티브 **EMF 벡터 + `EMR_GDICOMMENT` 구조 데이터**가 클립보드에 기록됩니다.
+            - PowerPoint에 붙여넣으면 확대해도 깨지지 않는 **순수 벡터 그림**으로 들어가며, PowerPoint에서 크기를 조절·이동·저장한 뒤 다시 `Ctrl+C` → ChemSketch `Ctrl+V` 하면 **원본 편집 가능한 구조(원자·결합·입체·색상·텍스트·화살표)로 100% 복원**됩니다.
+          - **설치 없이 바로 실행**: `ChemSketch-Windows-Portable.exe` 다운로드 후 바로 실행 (Windows 10/11 기본 WebView2 사용).
+          - *(참고: 코드 서명이 없는 베타 빌드이므로 Windows SmartScreen 경고가 뜨면 `추가 정보 → 실행`을 클릭해 주세요.)*
+          "@
+          $exists = $true
+          try {
+            gh release view windows-latest | Out-Null
+          } catch {
+            $exists = $false
+          }
+          if (-not $exists) {
+            gh release create windows-latest release-assets/*.exe --title "ChemSketch Windows Desktop (Latest)" --notes $notes --latest
+          } else {
+            gh release upload windows-latest release-assets/*.exe --clobber
+            gh release edit windows-latest --notes $notes
+          }

@@ -1059,3 +1059,449 @@ export async function exportToPngBlob(
     URL.revokeObjectURL(url);
   }
 }
+
+export type VectorPrimitive =
+  | {
+      kind: 'line';
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      color: string;
+      width: number;
+      dashed?: boolean;
+    }
+  | {
+      kind: 'polygon';
+      points: Array<{ x: number; y: number }>;
+      fill: string;
+    }
+  | {
+      kind: 'quadBezier';
+      x1: number;
+      y1: number;
+      cx: number;
+      cy: number;
+      x2: number;
+      y2: number;
+      color: string;
+      width: number;
+      dashed?: boolean;
+    }
+  | {
+      kind: 'circle';
+      cx: number;
+      cy: number;
+      r: number;
+      fill?: string;
+      stroke?: string;
+      strokeWidth?: number;
+    }
+  | {
+      kind: 'text';
+      x: number;
+      y: number;
+      text: string;
+      fontSize: number;
+      color: string;
+      bold?: boolean;
+      italic?: boolean;
+      align: 'left' | 'center' | 'right';
+    };
+
+export interface VectorDrawList {
+  vx: number;
+  vy: number;
+  width: number;
+  height: number;
+  transparent: boolean;
+  primitives: VectorPrimitive[];
+}
+
+function parsePolygonPoints(ptsStr: string): Array<{ x: number; y: number }> {
+  return ptsStr
+    .trim()
+    .split(/\s+/)
+    .map((pair) => {
+      const [xs, ys] = pair.split(',');
+      return { x: Number(xs), y: Number(ys) };
+    })
+    .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+}
+
+/**
+ * Build a flat vector primitive list (normalized to origin 0,0) for native Windows GDI EMF rendering.
+ * Matches exportToSvgString geometry, colors, stereo labels, arrows, and rich text 1:1.
+ */
+export function buildVectorDrawList(
+  graph: MoleculeGraph,
+  options: {
+    useCpkColors?: boolean;
+    transparent?: boolean;
+    padding?: number;
+    stereoLabels?: StereoLabels;
+    showStereoLabels?: boolean;
+    showChiralAsterisks?: boolean;
+  } = {}
+): VectorDrawList {
+  const {
+    useCpkColors = true,
+    transparent = true,
+    padding = 24,
+    stereoLabels,
+    showStereoLabels = Boolean(stereoLabels),
+    showChiralAsterisks = false,
+  } = options;
+  const annotations = graph.annotations ?? [];
+  if (graph.atoms.length === 0 && annotations.length === 0) {
+    return { vx: 0, vy: 0, width: 120, height: 80, transparent, primitives: [] };
+  }
+
+  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]));
+  const labels = new Map<string, RenderAtomLabel>();
+  for (const a of graph.atoms) {
+    labels.set(a.id, getAtomRenderLabel(a, graph, useCpkColors));
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const a of graph.atoms) {
+    const lbl = labels.get(a.id);
+    if (lbl?.visible) {
+      minX = Math.min(minX, a.x + lbl.boxCenterOffsetX - lbl.width / 2);
+      maxX = Math.max(maxX, a.x + lbl.boxCenterOffsetX + lbl.width / 2);
+      minY = Math.min(minY, a.y - lbl.height / 2);
+      maxY = Math.max(maxY, a.y + lbl.height / 2);
+    } else {
+      minX = Math.min(minX, a.x);
+      maxX = Math.max(maxX, a.x);
+      minY = Math.min(minY, a.y);
+      maxY = Math.max(maxY, a.y);
+    }
+  }
+  for (const ann of annotations) {
+    if (ann.type === 'arrow') {
+      const arrowData = computeArrowRenderData(
+        ann.x1,
+        ann.y1,
+        ann.x2,
+        ann.y2,
+        ann.style ?? 'straight',
+        ann.curveOffset,
+        ann.curveShift
+      );
+      if (arrowData.ctrlPoint) {
+        const bb = computeQuadraticBezierBounds(
+          { x: ann.x1, y: ann.y1 },
+          arrowData.ctrlPoint,
+          { x: ann.x2, y: ann.y2 }
+        );
+        minX = Math.min(minX, bb.minX - 12);
+        maxX = Math.max(maxX, bb.maxX + 12);
+        minY = Math.min(minY, bb.minY - 16);
+        maxY = Math.max(maxY, bb.maxY + 16);
+      } else {
+        minX = Math.min(minX, ann.x1, ann.x2);
+        maxX = Math.max(maxX, ann.x1, ann.x2);
+        minY = Math.min(minY, ann.y1 - 16, ann.y2 - 16);
+        maxY = Math.max(maxY, ann.y1 + 16, ann.y2 + 16);
+      }
+    } else if (ann.type === 'text') {
+      const fs = ann.fontSize ?? 13.5;
+      const bounds = estimateMultilineTextBounds(ann.text, fs);
+      minX = Math.min(minX, ann.x - bounds.width / 2);
+      maxX = Math.max(maxX, ann.x + bounds.width / 2);
+      minY = Math.min(minY, ann.y - fs);
+      maxY = Math.max(maxY, ann.y - fs + bounds.height);
+    } else {
+      minX = Math.min(minX, ann.x - 16);
+      maxX = Math.max(maxX, ann.x + 16);
+      minY = Math.min(minY, ann.y - 16);
+      maxY = Math.max(maxY, ann.y + 16);
+    }
+  }
+
+  const vx = minX - padding;
+  const vy = minY - padding;
+  const width = Math.max(100, maxX - minX + padding * 2);
+  const height = Math.max(80, maxY - minY + padding * 2);
+  const tx = (x: number) => x - vx;
+  const ty = (y: number) => y - vy;
+
+  const primitives: VectorPrimitive[] = [];
+  const ringCentroids = findBondRingCentroids(graph);
+
+  // 1. Bonds
+  for (const b of graph.bonds) {
+    const a1 = atomMap.get(b.from);
+    const a2 = atomMap.get(b.to);
+    if (!a1 || !a2) continue;
+    const l1 = labels.get(a1.id)!;
+    const l2 = labels.get(a2.id)!;
+    const prim = computeBondPrimitives(b, a1, a2, l1, l2, ringCentroids, graph);
+    const bondStroke = b.color ?? '#0f172a';
+    if (prim.wedgePolygon) {
+      const pts = parsePolygonPoints(prim.wedgePolygon).map((p) => ({ x: tx(p.x), y: ty(p.y) }));
+      if (pts.length >= 3) {
+        primitives.push({ kind: 'polygon', points: pts, fill: bondStroke });
+      }
+    }
+    for (const ln of prim.lines) {
+      primitives.push({
+        kind: 'line',
+        x1: tx(ln.x1),
+        y1: ty(ln.y1),
+        x2: tx(ln.x2),
+        y2: ty(ln.y2),
+        color: bondStroke,
+        width: ln.strokeWidth ?? 1.9,
+      });
+    }
+  }
+
+  // 2. Atom Labels & Symbols (circled charges, radicals)
+  for (const a of graph.atoms) {
+    const lbl = labels.get(a.id)!;
+    if (lbl.visible) {
+      const align: 'left' | 'center' | 'right' =
+        lbl.textAnchor === 'start' ? 'left' : lbl.textAnchor === 'end' ? 'right' : 'center';
+      const labelX = tx(a.x + lbl.textOffsetX);
+      const labelY = ty(a.y + 5);
+      primitives.push({
+        kind: 'text',
+        x: labelX,
+        y: labelY,
+        text: lbl.text,
+        fontSize: 14,
+        color: lbl.color,
+        bold: true,
+        align,
+      });
+      if (lbl.chargeText) {
+        const approxW = lbl.text.length * 8.2;
+        const chargeX =
+          align === 'left'
+            ? labelX + approxW + 2
+            : align === 'right'
+            ? labelX + 2
+            : labelX + approxW / 2 + 2;
+        primitives.push({
+          kind: 'text',
+          x: chargeX,
+          y: labelY - 6,
+          text: lbl.chargeText,
+          fontSize: 10,
+          color: lbl.color,
+          bold: true,
+          align: 'left',
+        });
+      }
+    }
+    const deco = computeAtomSymbolDecorations(a, lbl, graph, useCpkColors);
+    if (deco.circledCharge) {
+      const cc = deco.circledCharge;
+      primitives.push({
+        kind: 'circle',
+        cx: tx(cc.x),
+        cy: ty(cc.y),
+        r: cc.r,
+        fill: '#ffffff',
+        stroke: cc.color,
+        strokeWidth: 1.2,
+      });
+      primitives.push({
+        kind: 'text',
+        x: tx(cc.x),
+        y: ty(cc.y + 3.2),
+        text: cc.text,
+        fontSize: cc.text.length > 1 ? 8.2 : 9.5,
+        color: cc.color,
+        bold: true,
+        align: 'center',
+      });
+    }
+    for (const dot of deco.radicalDots) {
+      primitives.push({
+        kind: 'circle',
+        cx: tx(dot.x),
+        cy: ty(dot.y),
+        r: 2.3,
+        fill: dot.color,
+      });
+    }
+  }
+
+  // 3. Stereo Labels ((R)/(S), (E)/(Z), *)
+  const asteriskIds = new Set<string>();
+  if (stereoLabels && showChiralAsterisks) {
+    for (const aid of stereoLabels.chiralAtomIds) asteriskIds.add(aid);
+  }
+  for (const a of graph.atoms) {
+    if (a.chiralMark) asteriskIds.add(a.id);
+  }
+  const offsets = graph.stereoLabelOffsets ?? {};
+  if (stereoLabels && showStereoLabels) {
+    for (const [aid, tag] of Object.entries(stereoLabels.atomStereo)) {
+      const a = atomMap.get(aid);
+      if (!a) continue;
+      const pos = computeRsLabelPos(a, graph, asteriskIds.has(aid), offsets[`rs:${aid}`]);
+      primitives.push({
+        kind: 'text',
+        x: tx(pos.x),
+        y: ty(pos.y + 3.5),
+        text: `(${tag})`,
+        fontSize: 10.5,
+        color: '#4f46e5',
+        bold: true,
+        italic: true,
+        align: 'center',
+      });
+    }
+    for (const [bid, tag] of Object.entries(stereoLabels.bondStereo)) {
+      const b = graph.bonds.find((x) => x.id === bid);
+      if (!b) continue;
+      const pos = computeEzLabelPos(b, graph, offsets[`ez:${bid}`]);
+      if (!pos) continue;
+      primitives.push({
+        kind: 'text',
+        x: tx(pos.x),
+        y: ty(pos.y + 3.5),
+        text: `(${tag})`,
+        fontSize: 10.5,
+        color: '#0d9488',
+        bold: true,
+        italic: true,
+        align: 'center',
+      });
+    }
+  }
+  for (const aid of asteriskIds) {
+    const a = atomMap.get(aid);
+    if (!a) continue;
+    const pos = computeAsteriskLabelPos(a, graph, offsets[`star:${aid}`]);
+    primitives.push({
+      kind: 'text',
+      x: tx(pos.x),
+      y: ty(pos.y + 5.5),
+      text: '*',
+      fontSize: 16,
+      color: a.color ?? '#e11d48',
+      bold: true,
+      align: 'center',
+    });
+  }
+
+  // 4. Annotations (Plus, Rich Text, Straight/Dashed/Curved Arrows)
+  for (const ann of annotations) {
+    if (ann.type === 'plus') {
+      const c = ann.color ?? '#0f172a';
+      primitives.push(
+        { kind: 'line', x1: tx(ann.x - 8), y1: ty(ann.y), x2: tx(ann.x + 8), y2: ty(ann.y), color: c, width: 2 },
+        { kind: 'line', x1: tx(ann.x), y1: ty(ann.y - 8), x2: tx(ann.x), y2: ty(ann.y + 8), color: c, width: 2 }
+      );
+    } else if (ann.type === 'text') {
+      const fs = ann.fontSize ?? 13.5;
+      const { lineHeight } = estimateMultilineTextBounds(ann.text, fs);
+      const richLines = parseRichTextLines(ann.text, Boolean(ann.bold), Boolean(ann.italic));
+      const baseColor = ann.color ?? '#1e293b';
+      for (let li = 0; li < richLines.length; li++) {
+        const spans = computeRichLineTspans(richLines[li], fs);
+        const totalEstWidth = spans.reduce(
+          (sum, s) => sum + s.text.length * s.fontSize * 0.56,
+          0
+        );
+        let cursorX = tx(ann.x) - totalEstWidth / 2;
+        let baselineY = ty(ann.y + fs * 0.37 + li * lineHeight);
+        for (const seg of spans) {
+          baselineY += seg.dy;
+          if (seg.text) {
+            primitives.push({
+              kind: 'text',
+              x: cursorX,
+              y: baselineY,
+              text: seg.text,
+              fontSize: seg.fontSize,
+              color: baseColor,
+              bold: seg.bold,
+              italic: seg.italic,
+              align: 'left',
+            });
+          }
+          cursorX += seg.text.length * seg.fontSize * 0.56;
+        }
+      }
+    } else if (ann.type === 'arrow') {
+      const c = ann.color ?? '#0f172a';
+      const arrowData = computeArrowRenderData(
+        ann.x1,
+        ann.y1,
+        ann.x2,
+        ann.y2,
+        ann.style ?? 'straight',
+        ann.curveOffset,
+        ann.curveShift
+      );
+      const isDashed = Boolean(arrowData.dashArray);
+      if (arrowData.ctrlPoint) {
+        primitives.push({
+          kind: 'quadBezier',
+          x1: tx(ann.x1),
+          y1: ty(ann.y1),
+          cx: tx(arrowData.ctrlPoint.x),
+          cy: ty(arrowData.ctrlPoint.y),
+          x2: tx(ann.x2),
+          y2: ty(ann.y2),
+          color: c,
+          width: 2,
+          dashed: isDashed,
+        });
+      } else {
+        primitives.push({
+          kind: 'line',
+          x1: tx(ann.x1),
+          y1: ty(ann.y1),
+          x2: tx(ann.x2),
+          y2: ty(ann.y2),
+          color: c,
+          width: 2,
+          dashed: isDashed,
+        });
+      }
+      const headPts = parsePolygonPoints(arrowData.headPolygon).map((p) => ({
+        x: tx(p.x),
+        y: ty(p.y),
+      }));
+      if (headPts.length >= 3) {
+        primitives.push({ kind: 'polygon', points: headPts, fill: c });
+      }
+      if (ann.labelAbove) {
+        primitives.push({
+          kind: 'text',
+          x: tx(arrowData.labelX),
+          y: ty(arrowData.labelY - 8),
+          text: ann.labelAbove,
+          fontSize: 11.5,
+          color: '#334155',
+          bold: true,
+          align: 'center',
+        });
+      }
+      if (ann.labelBelow) {
+        primitives.push({
+          kind: 'text',
+          x: tx(arrowData.labelX),
+          y: ty(arrowData.labelY + 17),
+          text: ann.labelBelow,
+          fontSize: 11.5,
+          color: '#334155',
+          bold: true,
+          align: 'center',
+        });
+      }
+    }
+  }
+
+  return { vx, vy, width, height, transparent, primitives };
+}

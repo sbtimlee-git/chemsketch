@@ -68,6 +68,7 @@ import {
   serializeSmartGraph,
 } from './smartImage';
 import {
+  buildVectorDrawList,
   computeArrowRenderData,
   computeAtomSymbolDecorations,
   computeBondPrimitives,
@@ -1831,5 +1832,14 @@ describe('ChemSketch Core Chemistry Engine', () => {
     expect(fromSvg?.atoms).toHaveLength(2);
     expect(fromSvg?.bonds[0].stereo).toBe('wedge');
     expect(fromSvg?.annotations?.[0].type).toBe('text');
+
+    // 5. Windows Native EMF Vector Draw List generation
+    const vec = buildVectorDrawList(complexGraph);
+    expect(vec.width).toBeGreaterThanOrEqual(100);
+    expect(vec.height).toBeGreaterThanOrEqual(80);
+    expect(vec.primitives.some((p) => p.kind === 'polygon')).toBe(true); // wedge & arrowhead
+    expect(vec.primitives.some((p) => p.kind === 'quadBezier')).toBe(true); // curved arrow
+    expect(vec.primitives.some((p) => p.kind === 'circle')).toBe(true); // circled charge
+    expect(vec.primitives.some((p) => p.kind === 'text' && p.text === 'O')).toBe(true);
   });
 });

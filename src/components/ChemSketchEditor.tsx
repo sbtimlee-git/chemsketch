@@ -23,6 +23,12 @@ import {
 } from 'lucide-react';
 import { detectEmbedConfig, setupEmbedBridge } from '../bridge/embedBridge';
 import {
+  blobToBase64,
+  isNativeDesktopApp,
+  readNativeChemClipboard,
+  writeNativeChemClipboard,
+} from '../bridge/nativeClipboard';
+import {
   cleanAllMoleculesIndividually,
   cleanSelected2DLayout,
   computeFullProperties,
@@ -42,8 +48,13 @@ import {
 } from '../core/graphOps';
 import { I18N } from '../core/i18n';
 import { fromCdxml, toMolfile, toSdf } from '../core/molfile';
-import { extractGraphFromPngBlob, extractGraphFromSvgText } from '../core/smartImage';
-import { exportToPngBlob } from '../core/svgExport';
+import {
+  deserializeSmartGraph,
+  extractGraphFromPngBlob,
+  extractGraphFromSvgText,
+  serializeSmartGraph,
+} from '../core/smartImage';
+import { buildVectorDrawList, exportToPngBlob } from '../core/svgExport';
 import {
   ArrowStyle,
   Atom,
@@ -695,6 +706,54 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     };
     clipboardRef.current = clipEntry;
 
+    // Windows Desktop App (Tauri): write native Win32 EMF vector (with EMR_GDICOMMENT lossless structure)
+    // + Smart PNG + ChemSketchJSON + MDLCT so PowerPoint Ctrl+C/Ctrl+V round-trips losslessly at vector quality!
+    if (isNativeDesktopApp()) {
+      const vectorList = buildVectorDrawList(target.subGraph, {
+        useCpkColors,
+        transparent: true,
+        stereoLabels: visibleStereoLabels,
+        showStereoLabels: true,
+        showChiralAsterisks: true,
+      });
+      const smartJson = serializeSmartGraph(target.subGraph);
+
+      (async () => {
+        let pngBase64: string | undefined;
+        try {
+          const blob = await exportToPngBlob(target.subGraph, {
+            useCpkColors,
+            transparent: true,
+            scale: 3,
+            stereoLabels: visibleStereoLabels,
+            showStereoLabels: true,
+            showChiralAsterisks: true,
+          });
+          clipEntry.pngByteSize = blob.size;
+          pngBase64 = await blobToBase64(blob);
+        } catch {
+          // Non-fatal: EMF vector + ChemSketchJSON still succeed
+        }
+        const res = await writeNativeChemClipboard({
+          vectorList,
+          smartJson,
+          pngBase64,
+          molfile: molfile || undefined,
+        });
+        if (res.ok) {
+          clipEntry.wroteSystemClipboard = true;
+          showToast(
+            lang === 'ko'
+              ? '벡터(EMF) + 구조 데이터로 복사했습니다 (PowerPoint·ChemSketch 양방향 Ctrl+C/V 지원)'
+              : 'Copied Vector EMF + Structure (lossless PowerPoint & ChemSketch Ctrl+C/V)'
+          );
+        } else {
+          showToast(t.toastPngFailed);
+        }
+      })();
+      return;
+    }
+
     if (typeof navigator !== 'undefined' && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
       const pngPromise = exportToPngBlob(target.subGraph, {
         useCpkColors,
@@ -719,7 +778,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     } else {
       showToast(t.toastPngUnsupported);
     }
-  }, [getCopySubGraph, useCpkColors, visibleStereoLabels, showToast, t]);
+  }, [getCopySubGraph, useCpkColors, visibleStereoLabels, showToast, t, lang]);
 
   const copyStructureAsMol = useCallback(() => {
     const target = getCopySubGraph();
@@ -843,6 +902,83 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
         return;
       }
 
+      // Windows Desktop App (Tauri): read native Win32 EMF (EMR_GDICOMMENT), PowerPoint Art::GVML ZIP,
+      // ChemSketchJSON, Smart PNG, CDXML, or MDLCT directly from OS clipboard on Ctrl+V!
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && isNativeDesktopApp()) {
+        e.preventDefault();
+        (async () => {
+          const nativeRes = await readNativeChemClipboard();
+          if (nativeRes.kind === 'smart-json' && nativeRes.payload) {
+            const parsed = deserializeSmartGraph(nativeRes.payload);
+            if (parsed) {
+              const srcTag = nativeRes.source ? ` [${nativeRes.source}]` : '';
+              addGraphCenteredSelected(
+                parsed,
+                lang === 'ko'
+                  ? `구조를 무손실 복원했습니다 (${parsed.atoms.length}개 원자${srcTag})`
+                  : `Restored structure losslessly (${parsed.atoms.length} atoms${srcTag})`
+              );
+              return;
+            }
+          }
+          if (nativeRes.kind === 'cdxml' && nativeRes.payload) {
+            try {
+              const parsed = fromCdxml(nativeRes.payload, getCanvasCenter());
+              if (parsed.atoms.length > 0) {
+                addGraphCenteredSelected(parsed, t.toastPastedCdxml);
+                return;
+              }
+            } catch {
+              // Fall through
+            }
+          }
+          if (nativeRes.kind === 'mol' && nativeRes.payload) {
+            try {
+              const parsed = importMolOrSdf(nativeRes.payload, getCanvasCenter());
+              if (parsed.atoms.length > 0) {
+                addGraphCenteredSelected(parsed, t.toastPastedMol);
+                return;
+              }
+            } catch {
+              // Fall through
+            }
+          }
+          // Fallback: plain text (SMILES / MOL / CDXML) from system clipboard
+          try {
+            const text = (await navigator.clipboard.readText()).trim();
+            if (text) {
+              if (text.includes('<CDXML') || text.includes('<cdxml')) {
+                const parsed = fromCdxml(text, getCanvasCenter());
+                if (parsed.atoms.length > 0) {
+                  addGraphCenteredSelected(parsed, t.toastPastedCdxml);
+                  return;
+                }
+              }
+              if (text.includes('V2000') || text.includes('V3000') || text.includes('M  END')) {
+                const parsed = importMolOrSdf(text, getCanvasCenter());
+                if (parsed.atoms.length > 0) {
+                  addGraphCenteredSelected(parsed, t.toastPastedMol);
+                  return;
+                }
+              }
+              const firstLine = text.split(/\r?\n/)[0]?.trim() ?? '';
+              const candidateSmiles = firstLine.split(/\s+/)[0] ?? '';
+              if (candidateSmiles.length >= 2 && candidateSmiles.length <= 500 && !text.includes('\n')) {
+                const parsed = smilesToGraph(candidateSmiles, undefined, getCanvasCenter());
+                if (parsed.atoms.length > 0) {
+                  addGraphCenteredSelected(parsed, t.toastPastedSmiles);
+                  return;
+                }
+              }
+            }
+          } catch {
+            // Ignore clipboard text errors
+          }
+          showToast(t.toastImageNoMetadataHint);
+        })();
+        return;
+      }
+
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         switch (e.key.toLowerCase()) {
           case 'a':
@@ -883,6 +1019,7 @@ export const ChemSketchEditor: React.FC<ChemSketchEditorProps> = ({
     };
 
     const onPaste = (e: ClipboardEvent) => {
+      if (isNativeDesktopApp()) return;
       const activeEl = document.activeElement as HTMLElement | null;
       if (
         activeEl &&
