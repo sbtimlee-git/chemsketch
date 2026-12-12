@@ -110,7 +110,7 @@ mod win_impl {
     use std::ptr;
     use std::thread;
     use std::time::Duration;
-    use windows_sys::Win32::Foundation::{HANDLE, HGLOBAL, POINT, RECT};
+    use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
         CloseEnhMetaFile, CreateEnhMetaFileW, CreateFontW, CreateSolidBrush, DeleteEnhMetaFile,
         DeleteObject, Ellipse, ExtCreatePen, GdiComment, GetDC, GetEnhMetaFileBits, GetStockObject,
@@ -126,7 +126,7 @@ mod win_impl {
         OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
     use windows_sys::Win32::System::Memory::{
-        GlobalAlloc, GlobalFree, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+        GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
     };
 
     const CF_ENHMETAFILE: u32 = 14;
@@ -289,10 +289,10 @@ mod win_impl {
                         lbColor: parse_hex_colorref(color),
                         lbHatch: 0,
                     };
-                    let style = PS_GEOMETRIC
+                    let style = (PS_GEOMETRIC
                         | if *dashed { PS_DASH } else { PS_SOLID }
                         | PS_ENDCAP_ROUND
-                        | PS_JOIN_ROUND;
+                        | PS_JOIN_ROUND) as u32;
                     let pen_w = (width * GDI_SCALE).round().max(1.0) as u32;
                     let pen = ExtCreatePen(style, pen_w, &lb, 0, ptr::null());
                     if !pen.is_null() {
@@ -348,10 +348,10 @@ mod win_impl {
                         lbColor: parse_hex_colorref(color),
                         lbHatch: 0,
                     };
-                    let style = PS_GEOMETRIC
+                    let style = (PS_GEOMETRIC
                         | if *dashed { PS_DASH } else { PS_SOLID }
                         | PS_ENDCAP_ROUND
-                        | PS_JOIN_ROUND;
+                        | PS_JOIN_ROUND) as u32;
                     let pen_w = (width * GDI_SCALE).round().max(1.0) as u32;
                     let pen = ExtCreatePen(style, pen_w, &lb, 0, ptr::null());
                     if !pen.is_null() {
@@ -384,7 +384,7 @@ mod win_impl {
                         };
                         let pw = (stroke_width.unwrap_or(1.2) * GDI_SCALE).round().max(1.0) as u32;
                         ExtCreatePen(
-                            PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | PS_JOIN_ROUND,
+                            (PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | PS_JOIN_ROUND) as u32,
                             pw,
                             &lb,
                             0,
